@@ -135,11 +135,30 @@ void HWDrawInfo::AddFlat(HWFlat *flat, bool fog)
 //
 //
 //==========================================================================
+static FName NAME_HC_FakeLight("HC_FakeLight");
+static FName NAME_HC_PenDecal("HC_PenDecal");
+static FName NAME_UG_GibDecalBase("UG_GibDecalBase");
+
 void HWDrawInfo::AddSprite(HWSprite *sprite, bool translucent)
 {
 	int list;
+	// HEADoom: fake-light glows lie on opaque floors and multiply what is under them (and each other). Kept out of the
+	// depth sort and drawn together, before every other translucent thing: like a dynamic light, they brighten the floor
+	// but not additive sprites over it. HC_FakeHaze (adds, not multiplies) stays in the sorted list, so after them.
+	if (translucent && sprite->actor && !sprite->modelframe && sprite->actor->GetClass()->TypeName == NAME_HC_FakeLight)
+	{
+		list = GLDL_GLOWS;
+	}
+	else if (sprite->actor && !sprite->modelframe && sprite->actor->IsKindOf(NAME_HC_PenDecal))
+	{
+		list = GLDL_SURFACEMARKS;
+	}
+	else if (sprite->actor && !sprite->modelframe && sprite->actor->IsKindOf(NAME_UG_GibDecalBase))
+	{
+		list = GLDL_SURFACEBLOOD;
+	}
 	// [BB] Allow models to be drawn in the GLDL_TRANSLUCENT pass.
-	if (translucent || sprite->actor == nullptr || (!sprite->modelframe && (sprite->actor->renderflags & RF_SPRITETYPEMASK) != RF_WALLSPRITE))
+	else if (translucent || sprite->actor == nullptr || (!sprite->modelframe && (sprite->actor->renderflags & RF_SPRITETYPEMASK) != RF_WALLSPRITE))
 	{
 		list = GLDL_TRANSLUCENT;
 	}

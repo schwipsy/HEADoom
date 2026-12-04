@@ -44,7 +44,9 @@ glcycle_t MTWait, WTTotal;
 int vertexcount, flatvertices, flatprimitives;
 
 int rendered_lines,rendered_flats,rendered_sprites,render_vertexsplit,render_texsplit,rendered_decals, rendered_portals, rendered_commandbuffers;
+int hc_glow_draws, hc_fx_sprites, hc_fx_draws;	// HEADoom: draw calls for fake-light wall glows (hw_decal.cpp), shown by bench
 int iter_dlightf, iter_dlight, draw_dlight, draw_dlightf;
+int lstat_uploads, lstat_lights, lstat_indexchanges, lstat_dyn_uploads, lstat_dyn_lights, lstat_dyn_indexchanges, lstat_full, lstat_dyn_full, lstat_bufused, lstat_bufsize, lstat_lightsall, lstat_lightsactive;
 
 void ResetProfilingData()
 {
@@ -68,6 +70,7 @@ void ResetProfilingData()
 
 	flatvertices=flatprimitives=vertexcount=0;
 	render_texsplit=render_vertexsplit=rendered_lines=rendered_flats=rendered_sprites=rendered_decals=rendered_portals = 0;
+	hc_glow_draws = hc_fx_sprites = hc_fx_draws = 0;
 }
 
 //-----------------------------------------------------------------------------
@@ -102,14 +105,17 @@ static void AppendRenderStats(FString &out)
 {
 	out.AppendFormat("Walls: %d (%d splits, %d t-splits, %d vertices)\n"
 		"Flats: %d (%d primitives, %d vertices)\n"
-		"Sprites: %d, Decals=%d, Portals: %d, Command buffers: %d\n",
-		rendered_lines, render_vertexsplit, render_texsplit, vertexcount, rendered_flats, flatprimitives, flatvertices, rendered_sprites,rendered_decals, rendered_portals, rendered_commandbuffers );
+		"Sprites: %d, Decals=%d (wall glow draws %d), Batched effects: %d in %d draws, Portals: %d, Command buffers: %d\n",
+		rendered_lines, render_vertexsplit, render_texsplit, vertexcount, rendered_flats, flatprimitives, flatvertices, rendered_sprites,rendered_decals, hc_glow_draws, hc_fx_sprites, hc_fx_draws, rendered_portals, rendered_commandbuffers );
 }
 
 static void AppendLightStats(FString &out)
 {
 	out.AppendFormat("DLight - Walls: %d processed, %d rendered - Flats: %d processed, %d rendered\n",
 		iter_dlight, draw_dlight, iter_dlightf, draw_dlightf );
+	out.AppendFormat("Light lists uploaded: %d (%d lights in them, %.1f per list), light-index changes while drawing: %d\n",
+		lstat_dyn_uploads, lstat_dyn_lights, lstat_dyn_uploads ? (double)lstat_dyn_lights / lstat_dyn_uploads : 0., lstat_dyn_indexchanges);
+	out.AppendFormat("Dynamic lights: %d in level, %d active; light buffer %d / %d used, uploads that did not fit: %d\n", lstat_lightsall, lstat_lightsactive, lstat_bufused, lstat_bufsize, lstat_dyn_full);
 }
 
 ADD_STAT_ONOFF(rendertimes)

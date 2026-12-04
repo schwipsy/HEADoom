@@ -34,7 +34,7 @@ class FFont;
 extern FGameTexture* CrosshairImage;
 void ST_LoadCrosshair(int num, bool alwaysload);
 void ST_UnloadCrosshair();
-void ST_DrawCrosshair(int phealth, double xpos, double ypos, double scale, DAngle angle = nullAngle);
+void ST_DrawCrosshair(int phealth, double xpos, double ypos, double scale, DAngle angle = nullAngle, double heightMult = 0);
 
 
 enum DI_Flags

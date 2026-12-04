@@ -334,9 +334,62 @@ CUSTOM_CVAR(Int, gl_texture_reduce, 0, CVAR_ARCHIVE | CVAR_GLOBALCONFIG | CVAR_N
 static unsigned ReducedCount;
 static uint64_t ReducedSavedBytes;
 
+struct FTextureScaleStats
+{
+	unsigned Count = 0;
+	uint64_t SavedBytes = 0;
+};
+
+static FTextureScaleStats MapScaleStats, ActorScaleStats, WeaponScaleStats;
+
+static void SetTextureUploadScale(FIntCVar &scale, FTextureScaleStats &stats)
+{
+	if (scale != 100 && scale != 75 && scale != 50 && scale != 25)
+	{
+		scale = 100;
+		return;
+	}
+	TexMan.FlushAll();
+	stats = {};
+}
+
+CUSTOM_CVAR(Int, hc_texscale, 100, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+{
+	SetTextureUploadScale(self, MapScaleStats);
+}
+
+CUSTOM_CVAR(Int, hc_texscale_actors, 100, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+{
+	SetTextureUploadScale(self, ActorScaleStats);
+}
+
+CUSTOM_CVAR(Int, hc_texscale_weapons, 100, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+{
+	SetTextureUploadScale(self, WeaponScaleStats);
+}
+
+int TextureUploadScale(int flags)
+{
+	switch (flags & CTF_ScaleMask)
+	{
+	case CTF_MapScale: return hc_texscale;
+	case CTF_ActorScale: return hc_texscale_actors;
+	case CTF_WeaponScale: return hc_texscale_weapons;
+	default: return 100;
+	}
+}
+
 CCMD(texreducestats)
 {
 	Printf("gl_texture_reduce %d: %u texture uploads halved, %.1f MB saved (before mipmaps)\n", *gl_texture_reduce, ReducedCount, ReducedSavedBytes / (1024. * 1024.));
+	auto printScale = [](const char *name, int percent, const FTextureScaleStats &stats)
+	{
+		Printf("%s %d%%: %u texture uploads scaled, %.1f MB saved (before mipmaps, since scale change)\n",
+			name, percent, stats.Count, stats.SavedBytes / (1024. * 1024.));
+	};
+	printScale("hc_texscale", hc_texscale, MapScaleStats);
+	printScale("hc_texscale_actors", hc_texscale_actors, ActorScaleStats);
+	printScale("hc_texscale_weapons", hc_texscale_weapons, WeaponScaleStats);
 }
 
 // Box-filters a BGRA buffer to half size. Colors are weighted by alpha so
@@ -372,6 +425,37 @@ static void HalveTextureBuffer(FTextureBuffer &buffer)
 	}
 	ReducedCount++;
 	ReducedSavedBytes += uint64_t(w) * h * 4 - uint64_t(nw) * nh * 4;
+	if (buffer.mFreeBuffer)
+		delete[] buffer.mBuffer;
+	buffer.mBuffer = dst;
+	buffer.mFreeBuffer = true;
+	buffer.mWidth = nw;
+	buffer.mHeight = nh;
+}
+
+static void ScaleTextureBufferNearest(FTextureBuffer &buffer, int percent, FTextureScaleStats &stats)
+{
+	const int w = buffer.mWidth, h = buffer.mHeight;
+	const int nw = max(1, (w * percent + 50) / 100);
+	const int nh = max(1, (h * percent + 50) / 100);
+	if (nw == w && nh == h)
+		return;
+
+	uint8_t *dst = new uint8_t[size_t(nw) * nh * 4];
+	for (int y = 0; y < nh; y++)
+	{
+		const int sy = (2 * int64_t(y) + 1) * h / (2 * nh);
+		const uint8_t *srcRow = buffer.mBuffer + size_t(sy) * w * 4;
+		uint8_t *dstRow = dst + size_t(y) * nw * 4;
+		for (int x = 0; x < nw; x++)
+		{
+			const int sx = (2 * int64_t(x) + 1) * w / (2 * nw);
+			memcpy(dstRow + size_t(x) * 4, srcRow + size_t(sx) * 4, 4);
+		}
+	}
+
+	stats.Count++;
+	stats.SavedBytes += (uint64_t(w) * h - uint64_t(nw) * nh) * 4;
 	if (buffer.mFreeBuffer)
 		delete[] buffer.mBuffer;
 	buffer.mBuffer = dst;
@@ -473,12 +557,33 @@ FTextureBuffer FTexture::CreateTexBuffer(int translation, int flags)
 
 			if (!checkonly) ProcessData(result.mBuffer, result.mWidth, result.mHeight, false);
 
-			const int reduceAbove = gl_texture_reduce == 1 ? 512 : gl_texture_reduce == 2 ? 256 : 0;
-			if (!checkonly && reduceAbove > 0 && result.mBuffer != nullptr && !bKeepFullSize && !(flags & CTF_Upscale)
-				&& max(GetWidth(), GetHeight()) > reduceAbove)
+			if (!(flags & CTF_Upscale))
 			{
-				HalveTextureBuffer(result);
-				bReducedUpload = true;
+				const int use = flags & CTF_ScaleMask;
+				const int reduceAbove = gl_texture_reduce == 1 ? 512 : gl_texture_reduce == 2 ? 256 : 0;
+				const bool halve = !bKeepFullSize && use != CTF_WeaponScale &&
+					reduceAbove > 0 && max(GetWidth(), GetHeight()) > reduceAbove;
+				const int percent = halve ? 50 : TextureUploadScale(flags);
+				FContentIdBuilder content;
+				content.id = result.mContentId;
+				// Reserve 1 for the legacy box filter and 0 for original size.
+				content.uploadPercent = halve ? 1 : percent == 100 ? 0 : percent;
+				result.mContentId = content.id;
+
+				if (!checkonly && result.mBuffer != nullptr)
+				{
+					if (halve)
+					{
+						HalveTextureBuffer(result);
+						bReducedUpload = true;
+					}
+					else if (percent != 100)
+					{
+						auto &stats = use == CTF_MapScale ? MapScaleStats :
+							use == CTF_ActorScale ? ActorScaleStats : WeaponScaleStats;
+						ScaleTextureBufferNearest(result, percent, stats);
+					}
+				}
 			}
 		}
 	}

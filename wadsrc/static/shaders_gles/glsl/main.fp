@@ -587,6 +587,13 @@ void main()
 	}
 #endif
 
+	// Sky vertices are centered on the view origin. Positive Y is above the horizon.
+	if (uNpotEmulation.z > 0.0)
+	{
+		float height = normalize(pixelpos.xyz).y;
+		float fade = clamp(1.0 - height * uNpotEmulation.w, 0.0, 1.0);
+		frag.rgb = mix(frag.rgb, uFogColor.rgb, fade * uNpotEmulation.z);
+	}
 	gl_FragColor = frag;
 
 	//gl_FragColor = vec4(0.8, 0.2, 0.5, 1);

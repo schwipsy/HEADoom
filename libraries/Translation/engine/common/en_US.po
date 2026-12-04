@@ -1332,6 +1332,60 @@ msgstr "Radial"
 msgid "OPTVAL_STANDARD"
 msgstr "Standard"
 
+msgid "HC_AUTONORMAL_TITLE"
+msgstr "Automatic Normal Maps"
+
+msgid "HC_AUTONORMAL_ENABLE"
+msgstr "Generate normal maps"
+
+msgid "HC_AUTONORMAL_STRENGTH"
+msgstr "Bump strength"
+
+msgid "HC_AUTONORMAL_BLUR"
+msgstr "Height blur radius"
+
+msgid "HC_AUTONORMAL_INVERT"
+msgstr "Invert height"
+
+msgid "HC_AUTONORMAL_CONTRAST"
+msgstr "Height contrast"
+
+msgid "HC_AUTONORMAL_DETAIL"
+msgstr "Fine detail mix"
+
+msgid "HC_AUTONORMAL_SCALE"
+msgstr "Gradient sample step"
+
+msgid "HC_AUTONORMAL_FLATS"
+msgstr "Floors and ceilings"
+
+msgid "HC_AUTONORMAL_MODELS"
+msgstr "World model skins"
+
+msgid "HC_AUTONORMAL_MINSIZE"
+msgstr "Minimum texture size"
+
+msgid "HC_AUTONORMAL_SPECULAR"
+msgstr "Generated highlights"
+
+msgid "HC_AUTONORMAL_DIST"
+msgstr "Fade distance"
+
+msgid "HC_AUTONORMAL_HELP"
+msgstr "OpenGL and Vulkan. Fade distance 0 keeps bumps at any distance."
+
+msgid "VIDMNU_TEXSCALE"
+msgstr "World Texture Scale"
+
+msgid "VIDMNU_TEXSCALE_ACTORS"
+msgstr "Actor Sprite Scale"
+
+msgid "VIDMNU_TEXSCALE_WEAPONS"
+msgstr "Weapon Sprite Scale"
+
+msgid "OPTVAL_GRAPHICS_POTATO"
+msgstr "Potato"
+
 msgid "GLTEXMNU_TEXFILTER"
 msgstr "Texture Filter mode"
 

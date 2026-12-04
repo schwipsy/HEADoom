@@ -29,10 +29,19 @@
 //
 //==========================================================================
 CVAR(Bool, gl_bloom, true, CVAR_ARCHIVE);
-CUSTOM_CVAR(Float, gl_bloom_amount, 1.4f, CVAR_ARCHIVE)
+CUSTOM_CVAR(Float, gl_bloom_amount, 1.4f, CVAR_ARCHIVE)	// spread: blur width at each level
 {
 	if (self < 0.1f) self = 0.1f;
 }
+// HEADoom bloom look and cost (hw_postprocess.cpp PPBloom::RenderBloom, shaders/pp/bloomextract.fp)
+CVAR(Float, gl_bloom_threshold, 1.0f, CVAR_ARCHIVE)	// brightness (after exposure) a pixel needs to glow; lower = more glows
+CVAR(Float, gl_bloom_intensity, 1.0f, CVAR_ARCHIVE)	// glow strength
+CUSTOM_CVAR(Int, gl_bloom_levels, 4, CVAR_ARCHIVE)	// how far the glow reaches: each level doubles it (1..4); fewer = cheaper
+{
+	if (self < 1) self = 1;
+	else if (self > 4) self = 4;
+}
+CVAR(Bool, gl_bloom_fast, true, CVAR_ARCHIVE)	// blur only while scaling back up (about half the blur passes)
 
 CVAR(Float, gl_exposure_scale, 1.3f, CVAR_ARCHIVE)
 CVAR(Float, gl_exposure_min, 0.35f, CVAR_ARCHIVE)

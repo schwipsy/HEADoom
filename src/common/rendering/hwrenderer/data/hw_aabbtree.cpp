@@ -76,7 +76,7 @@ double LevelAABBTree::RayTest(const DVector3 &ray_start, const DVector3 &ray_end
 		else if (nodes[node_index].line_index != -1) // isLeaf(node_index)
 		{
 			// We reached a leaf node. Do a ray/line intersection test to see if we hit the line.
-			hit_fraction = std::min(IntersectRayLine(ray_start.XY(), ray_end.XY(), nodes[node_index].line_index, raydelta, rayd, raydist2), hit_fraction);
+			hit_fraction = std::min(IntersectRayLine(ray_start.XY(), ray_end.XY(), nodes[node_index].line_index, raydelta, rayd, raydist2, ray_start.Z, ray_end.Z), hit_fraction);
 			stack_pos--;
 		}
 		else if (stack_pos == 32)
@@ -126,7 +126,7 @@ bool LevelAABBTree::OverlapRayAABB(const DVector2 &ray_start2d, const DVector2 &
 	return true; // overlap;
 }
 
-double LevelAABBTree::IntersectRayLine(const DVector2 &ray_start, const DVector2 &ray_end, int line_index, const DVector2 &raydelta, double rayd, double raydist2)
+double LevelAABBTree::IntersectRayLine(const DVector2 &ray_start, const DVector2 &ray_end, int line_index, const DVector2 &raydelta, double rayd, double raydist2, double z0, double z1)
 {
 	// Check if two line segments intersects (the ray and the line).
 	// The math below does this by first finding the fractional hit for an infinitely long ray line.
@@ -150,7 +150,12 @@ double LevelAABBTree::IntersectRayLine(const DVector2 &ray_start, const DVector2
 		{
 			DVector2 linehitdelta = line_pos + line_delta * t_line - ray_start;
 			double t = (raydelta | linehitdelta) / raydist2;
-			return t > 0.0 ? t : 1.0;
+			if (t <= 0.0) return 1.0;
+			// HEADoom: the ray passes a two-sided line where it crosses inside the opening
+			const double z = z0 + (z1 - z0) * t;
+			const double lo = std::max(line.ff1 + (line.ff2 - line.ff1) * t_line, line.bf1 + (line.bf2 - line.bf1) * t_line);
+			const double hi = std::min(line.fc1 + (line.fc2 - line.fc1) * t_line, line.bc1 + (line.bc2 - line.bc1) * t_line);
+			return z > lo && z < hi ? 1.0 : t;
 		}
 	}
 

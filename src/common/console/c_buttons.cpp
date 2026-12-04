@@ -261,6 +261,14 @@ void FButtonStatus::AddAxes (FString &btn_name, float joyaxes[NUM_AXIS_CODES])
 	bIsAxis = false;
 	Axis = 0.0f;
 
+	// HEADoom: only positive axis values do anything below, so with no stick or trigger pushed (always, on keyboard)
+	// skip the two binding scans. Ran for every button every tic.
+	bool anyAxis = false;
+	for (i = 0; i < NUM_AXIS_CODES && !anyAxis; i++)
+		anyAxis = joyaxes[i] > 0.0;
+	if (!anyAxis)
+		return;
+
 	char cmd_name[16];
 	strcpy(&cmd_name[1], btn_name.GetChars());
 

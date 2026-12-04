@@ -55,6 +55,20 @@ Material ProcessMaterial(); // note that this is deprecated. Use SetupMaterial!
 void SetupMaterial(inout Material mat);
 vec4 ProcessLight(Material mat, vec4 color);
 vec3 ProcessMaterialLight(Material material, vec3 color);
+// HEADoom: batched effect sprites carry their own sprite light (DrawSprite's SetDynLight) and object color in the
+// unused lightmap fields (hw_sprites.cpp, HC_FlushEffectRun). Each channel = light * 63.75 rounded * 256 + color byte;
+// lu, lv = red, green; lindex = -1 - blue, below 0 so no lightmap is read.
+vec3 hcFxRaw() { return floor(vec3(vLightmap.x, vLightmap.y, -1.0 - vLightmap.z) + 0.5); }
+vec4 hcDynLight()
+{
+	if ((uTextureMode & 0x200000) != 0) return uDynLightColor + vec4(floor(hcFxRaw() / 256.0) / 63.75, 0.0);
+	return uDynLightColor;
+}
+vec4 hcObjColor()
+{
+	if ((uTextureMode & 0x200000) != 0) { vec3 r = hcFxRaw(); return vec4((r - floor(r / 256.0) * 256.0) / 255.0, uObjectColor.a); }
+	return uObjectColor;
+}
 vec2 GetTexCoord();
 
 // These get Or'ed into uTextureMode because it only uses its 3 lowermost bits.
@@ -256,8 +270,10 @@ vec4 getTexel(vec2 st)
 	// Apply the Doom64 style material colors on top of everything from the texture modification settings.
 	// This may be a bit redundant in terms of features but the data comes from different sources so this is unavoidable.
 	texel.rgb += uAddColor.rgb;
-	if (uObjectColor2.a == 0.0) texel *= uObjectColor;
+	if (uObjectColor2.a == 0.0) texel *= hcObjColor();
 	else texel *= mix(uObjectColor, uObjectColor2, gradientdist.z);
+	// HEADoom: batched fake-light wall glows carry their color in the unused lightmap fields (hw_decal.cpp, HC_FlushGlowBatch)
+	if ((uTextureMode & 0x100000) != 0) texel.rgb *= vec3(vLightmap.x, vLightmap.y, -1.0 - vLightmap.z);
 
 	// Last but not least apply the desaturation from the sector's light.
 	return desaturate(texel);
@@ -489,6 +505,26 @@ vec2 shadowUToDir(float u)
 	return raydir;
 }
 
+// HEADoom: light left by the height blockers of one shadow map texel (shadowmap.fp). planePoint: pixel - light.
+// Soft edge: wider the farther the pixel is behind the blocker (penumbra of a light about 8 units across).
+float heightShadow(vec4 s, float sP, float dP)
+{
+	// sP: the pixel's slope from the light (height over distance); dP: its distance, measured on the texel's center ray
+	// like the stock wall test, so a blocker's own face is not shadowed by itself (no bars) and nothing needs a margin
+	dP = max(dP, 1.0);
+	float lit = 1.0;
+	for (int i = 0; i < 3; i++)
+	{
+		vec2 b = unpackHalf2x16(floatBitsToUint(i == 0 ? s.y : i == 1 ? s.z : s.w));
+		float d = abs(b.y);	// negative distance: a ceiling blocker
+		if (dP <= d) continue;
+		float pen = 0.75 + 4.0 * (dP - d) / d;
+		float off = (sP - b.x) * dP;	// height above (floor blocker) / below (ceiling blocker) the blocker's edge line, at the pixel
+		lit *= smoothstep(-pen, pen, b.y < 0.0 ? -off : off);
+	}
+	return lit;
+}
+
 float sampleShadowmap(vec3 planePoint, float v)
 {
 	float bias = 1.0;
@@ -520,7 +556,21 @@ float sampleShadowmap(vec3 planePoint, float v)
 
 	float u = shadowDirToU(dir);
 	float dist2 = dot(dir, dir);
-	return step(dist2, texture(ShadowMap, vec2(u, v)).x);
+	vec4 s = texture(ShadowMap, vec2(u, v));
+	float sP = planePoint.y / max(length(planePoint.xz), 1.0);
+	float lit = heightShadow(s, sP, sqrt(dist2));
+	// HEADoom: at low quality a texel is several degrees wide, and a pixel whose texel's center ray just misses a ledge was
+	// left lit next to its shadow (a lit strip on walls). Also test the nearer neighbor texel (pixel measured on that texel's
+	// center ray, so a blocker's own face still skips itself) and keep the darker: shadows grow by at most half a texel.
+	float tp = shadowDirToU(planePoint.xz) * float(isize.x);
+	float tn = floor(tp) + (fract(tp) < 0.5 ? -0.5 : 1.5);
+	float un = fract(tn / float(isize.x));
+	vec2 dn = shadowUToDir(un);
+	vec3 rn = vec3(dn.x, sP * length(dn), dn.y);
+	float tq = negD / dot(vWorldNormal.xyz, rn) - bias;
+	if (tq > 0.0)
+		lit = min(lit, heightShadow(texture(ShadowMap, vec2(un, v)), sP, length(dn) * tq));
+	return step(dist2, s.x) * lit;
 }
 
 float sampleShadowmapPCF(vec3 planePoint, float v)
@@ -535,6 +585,7 @@ float sampleShadowmapPCF(vec3 planePoint, float v)
 	else
 		ray.y = ray.y / abs(ray.x);
 
+	vec3 pp = planePoint;	// HEADoom: unprojected, for heightShadow
 	vec2 isize = textureSize(ShadowMap, 0);
 	float scale = float(isize.x);
 	float texelPos = floor(shadowDirToU(ray.xz) * scale);
@@ -554,7 +605,8 @@ float sampleShadowmapPCF(vec3 planePoint, float v)
 		dir = ray.xz * t;
 
 		float dist2 = dot(dir, dir);
-		sum += step(dist2, texture(ShadowMap, vec2(u, v)).x);
+		vec4 s = texture(ShadowMap, vec2(u, v));
+		sum += step(dist2, s.x) * heightShadow(s, pp.y / max(length(pp.xz), 1.0), sqrt(dist2));
 		texelPos++;
 	}
 	return sum / (uShadowmapFilter * 2.0 + 1.0);
@@ -628,19 +680,30 @@ mat3 cotangent_frame(vec3 n, vec3 p, vec2 uv)
 	vec3 b = dp2perp * duv1.y + dp1perp * duv2.y;
 
 	// construct a scale-invariant frame
-	float invmax = inversesqrt(max(dot(t,t), dot(b,b)));
+	float invmax = inversesqrt(max(max(dot(t,t), dot(b,b)), 1e-20));
 	return mat3(t * invmax, b * invmax, n);
 }
 
-vec3 ApplyNormalMap(vec2 texcoord)
+vec3 ApplyNormalMap(vec2 texcoord, out float specularLevel)
 {
+	specularLevel = 0.0;
 	#define WITH_NORMALMAP_UNSIGNED
 	#define WITH_NORMALMAP_GREEN_UP
 	//#define WITH_NORMALMAP_2CHANNEL
 
 	vec3 interpolatedNormal = normalize(vWorldNormal.xyz);
 
+	#ifdef AUTONORMAL
+	float fade = 1.0;
+	if (uDetailParms.w > 0.0)
+		fade = 1.0 - smoothstep(uDetailParms.w * 0.75, uDetailParms.w, distance(pixelpos.xyz, uCameraPos.xyz));
+	if (fade <= 0.0) return interpolatedNormal;
+	vec4 generated = texture(texture5, texcoord);
+	specularLevel = generated.a * uDetailParms.z * fade;
+	vec3 map = generated.xyz;
+#else
 	vec3 map = texture(normaltexture, texcoord).xyz;
+#endif
 	#if defined(WITH_NORMALMAP_UNSIGNED)
 	map = map * 255./127. - 128./127.; // Math so "odd" because 0.5 cannot be precisely described in an unsigned format
 	#endif
@@ -651,13 +714,17 @@ vec3 ApplyNormalMap(vec2 texcoord)
 	map.y = -map.y;
 	#endif
 
+#ifdef AUTONORMAL
+	map = mix(vec3(0.0, 0.0, 1.0), map, fade);
+#endif
 	mat3 tbn = cotangent_frame(interpolatedNormal, pixelpos.xyz, vTexCoord.st);
 	vec3 bumpedNormal = normalize(tbn * map);
 	return bumpedNormal;
 }
 #else
-vec3 ApplyNormalMap(vec2 texcoord)
+vec3 ApplyNormalMap(vec2 texcoord, out float specularLevel)
 {
+	specularLevel = 0.0;
 	return normalize(vWorldNormal.xyz);
 }
 #endif
@@ -667,6 +734,12 @@ vec3 ApplyNormalMap(vec2 texcoord)
 // Sets the common material properties.
 //
 //===========================================================================
+
+vec3 ApplyNormalMap(vec2 texcoord)
+{
+	float specularLevel;
+	return ApplyNormalMap(texcoord, specularLevel);
+}
 
 void SetMaterialProps(inout Material material, vec2 texCoord)
 {
@@ -679,7 +752,7 @@ void SetMaterialProps(inout Material material, vec2 texCoord)
 	}
 #endif
 	material.Base = getTexel(texCoord.st);
-	material.Normal = ApplyNormalMap(texCoord.st);
+	material.Normal = ApplyNormalMap(texCoord.st, material.SpecularLevel);
 
 // OpenGL doesn't care, but Vulkan pukes all over the place if these texture samplings are included in no-texture shaders, even though never called.
 #ifndef NO_LAYERS
@@ -688,7 +761,12 @@ void SetMaterialProps(inout Material material, vec2 texCoord)
 
 	if ((uTextureMode & TEXF_Detailmap) != 0)
 	{
-		vec4 Detail = texture(detailtexture, texCoord.st * uDetailParms.xy) * uDetailParms.z;
+		vec4 Detail = texture(detailtexture, texCoord.st * uDetailParms.xy);
+#ifdef AUTONORMAL
+		Detail *= 2.0;
+#else
+		Detail *= uDetailParms.z;
+#endif
 		material.Base.rgb *= Detail.rgb;
 	}
 
@@ -915,6 +993,13 @@ void main()
 			frag = frag * ProcessLight(material, vColor);
 		frag.rgb = frag.rgb + uFogColor.rgb;
 	}
+	// Sky vertices are centered on the view origin. Positive Y is above the horizon.
+	if (uNpotEmulation.z > 0.0)
+	{
+		float height = normalize(pixelpos.xyz).y;
+		float fade = clamp(1.0 - height * uNpotEmulation.w, 0.0, 1.0);
+		frag.rgb = mix(frag.rgb, uFogColor.rgb, fade * uNpotEmulation.z);
+	}
 	FragColor = frag;
 
 #ifdef DITHERTRANS
@@ -939,6 +1024,9 @@ void main()
 
 #ifdef GBUFFER_PASS
 	FragFog = vec4(AmbientOcclusionColor(), 1.0);
-	FragNormal = vec4(vEyeNormal.xyz * 0.5 + 0.5, 1.0);
+	// HEADoom: light a surface gives off itself (brightmap, glow texture) is not ambient light, so SSAO leaves it alone.
+	// A zero normal makes the AO pass skip the pixel (ssao.fp, as for the sky). Before, lamps and lit signs went dark.
+	float selfLit = max(max(material.Bright.r, material.Bright.g), max(material.Bright.b, material.Glow.a));
+	FragNormal = vec4((selfLit > 0.5 ? vec3(0.0) : vEyeNormal.xyz) * 0.5 + 0.5, 1.0);
 #endif
 }

@@ -599,13 +599,21 @@ static inline int joyint(double val)
 	}
 }
 
+FBaseCVar* G_GetUserCVarByName(int playernum, FName cvarname);
+
 FBaseCVar* G_GetUserCVar(int playernum, const char* cvarname)
+{
+	return G_GetUserCVarByName(playernum, FName(cvarname, true));
+}
+
+// HEADoom: the same lookup with the Name already made (script CVar.GetCVar), so the text is not hashed again
+FBaseCVar* G_GetUserCVarByName(int playernum, FName cvarname)
 {
 	if ((unsigned)playernum >= MAXPLAYERS || !playeringame[playernum])
 	{
 		return nullptr;
 	}
-	FBaseCVar** cvar_p = players[playernum].userinfo.CheckKey(FName(cvarname, true));
+	FBaseCVar** cvar_p = players[playernum].userinfo.CheckKey(cvarname);
 	FBaseCVar* cvar;
 	if (cvar_p == nullptr || (cvar = *cvar_p) == nullptr || (cvar->GetFlags() & CVAR_IGNORE))
 	{
@@ -896,6 +904,8 @@ void G_BuildTiccmd (usercmd_t *cmd)
 		Net_WriteInt8(DEM_USEFLECHETTE);
 		WantsFlechetteItem = false;
 	}
+
+	G_WriteSplitscreenCmds();
 
 	cmd->forwardmove <<= 8;
 	cmd->sidemove <<= 8;
@@ -1239,7 +1249,10 @@ void G_Ticker ()
 			continue;
 
 		if (players[i].playerstate == PST_GONE)
+		{
+			G_RemoveSplitPlayersOf(i);
 			G_DoPlayerPop(i);
+		}
 		else if (players[i].playerstate == PST_REBORN || players[i].playerstate == PST_ENTER)
 			primaryLevel->DoReborn(i, false);
 	}
@@ -1797,7 +1810,7 @@ void FLevelLocals::QueueBody (AActor *body)
 //
 void FLevelLocals::DoReborn (int playernum, bool force)
 {
-	// Online co-op with everyone down: load the last save instead of respawning.
+	// Co-op (online or splitscreen) with everyone down: load the last save instead of respawning.
 	// (Not for forced reborns: a map change revives dead players that way.)
 	if (!force && G_CoopAllDownReload(this, playernum))
 		return;
@@ -2184,6 +2197,7 @@ void G_DoLoadGame ()
 	// Read intermission data for hubs
 	G_SerializeHub(arc);
 
+	G_DetachSplitPlayersForLoad();
 	primaryLevel->BotInfo.RemoveAllBots(primaryLevel, true);
 
 	savegamerestore = true; // Use the player actors in the savegame
@@ -2217,6 +2231,7 @@ void G_DoLoadGame ()
 	// load a base level
 	bool demoplaybacksave = demoplayback;
 	G_InitNew(map.GetChars(), false);
+	G_ReattachSplitPlayersAfterLoad();
 	FinishLoadingCVars();
 	demoplayback = demoplaybacksave;
 	savegamerestore = false;

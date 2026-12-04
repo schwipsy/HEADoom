@@ -183,7 +183,7 @@ private:
 	void AddStream(OpenALSoundStream *stream);
 	void RemoveStream(OpenALSoundStream *stream);
 
-	void LoadReverb(const ReverbContainer *env);
+	void LoadReverb(const ReverbContainer *env, float gain = 1.f);
 	void PurgeStoppedSources();
 	static FSoundChan *FindLowestChannel();
 
@@ -207,9 +207,10 @@ private:
 	TArray<ALuint> SfxGroup;
 
 	const ReverbContainer *PrevEnvironment;
+	float PrevReverbGain = 1.f;
 
-	typedef TMap<uint16_t,ALuint> EffectMap;
-	typedef TMapIterator<uint16_t,ALuint> EffectMapIter;
+	typedef TMap<uint32_t,ALuint> EffectMap;
+	typedef TMapIterator<uint32_t,ALuint> EffectMapIter;
 	ALuint EnvSlot;
 	ALuint EnvFilters[2];
 	EffectMap EnvEffects;

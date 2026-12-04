@@ -21,6 +21,11 @@
 */
 
 #include "vk_renderpass.h"
+#include <chrono>
+// HEADoom stutter probe (hc_hitchlog, vk_renderdevice.cpp): time spent creating things lazily in a frame
+extern double hc_probe[6];	// pipeline ms, pipelines, texture ms, textures, sound ms, sounds
+struct HC_ProbeScope { int i; std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+	HC_ProbeScope(int k) : i(k) {} ~HC_ProbeScope() { hc_probe[i] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); hc_probe[i + 1]++; } };
 #include "vk_renderstate.h"
 #include "vk_descriptorset.h"
 #include "vk_raytrace.h"
@@ -236,7 +241,10 @@ VulkanPipeline *VkRenderPassSetup::GetPipeline(const VkPipelineKey &key)
 {
 	auto &item = Pipelines[key];
 	if (!item)
+	{
+		HC_ProbeScope probe(0);
 		item = CreatePipeline(key);
+	}
 	return item.get();
 }
 

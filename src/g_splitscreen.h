@@ -6,6 +6,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 
+#include <stdint.h>
+
 struct sector_t;
 struct FRenderViewpoint;
 struct FLevelLocals;
@@ -47,3 +49,9 @@ bool G_CoopAllDownReload(FLevelLocals* Level, int playernum);
 bool G_AnyCoopPlayerAlive();
 void G_CoopCheckpoint(AActor* activator);
 bool G_SplitMenuAllowsPause();
+template<class T> class TArrayView;
+void G_SplitNetCommand(int cmd, TArrayView<uint8_t>& stream, int player);
+void G_WriteSplitscreenCmds();
+void G_RemoveSplitPlayersOf(int owner);
+void G_DetachSplitPlayersForLoad();
+void G_ReattachSplitPlayersAfterLoad();

@@ -68,7 +68,10 @@ public:
 	double LeftDistance = 0;
 	double Z;
 	double ScaleX = 1, ScaleY = 1;
+	mutable int ShortCheckTic = INT_MIN;	// BigMarkTooShort cache (renderer rechecks every few tics, not per frame)
+	mutable bool ShortCached = false;
 	double Alpha = 1;
+	bool HazeGlow = false;	// HEADoom fake light: an additive light's wall glow, added as a tinted haze (hw_decal.cpp); not saved, rebuilt on load
 	uint32_t AlphaColor = 0;
 	FTranslationID Translation = NO_TRANSLATION;
 	FTextureID PicNum;

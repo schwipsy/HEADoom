@@ -36,6 +36,11 @@ struct FDecalAnimator;
 class PClass;
 class DBaseDecal;
 struct side_t;
+class FGameTexture;
+
+bool IsWallHoleOverlay(const FGameTexture *texture);
+// HCBLAST/WCHNK on a wall part 25 units tall or less (checked on placement and every frame: floors move)
+bool BigMarkTooShort(const DBaseDecal *decal);
 
 class FDecalBase
 {

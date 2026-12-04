@@ -669,7 +669,7 @@ void P_LineOpening_XFloors (FLineOpening &open, AActor * thing, const line_t *li
 		extsector_t::xfloor *xf[2] = {&linedef->frontsector->e->XFloor, &linedef->backsector->e->XFloor};
 
 		// Check for 3D-floors in the sector (mostly identical to what Legacy does here)
-		if(xf[0]->ffloors.Size() || xf[1]->ffloors.Size())
+		if (xf[0]->ffloors.Size() || xf[1]->ffloors.Size() || open.lowfloorthroughportal)
 		{
 			double    lowestceiling = open.top;
 			double    highestfloor = open.bottom;
@@ -761,13 +761,26 @@ void P_LineOpening_XFloors (FLineOpening &open, AActor * thing, const line_t *li
 				open.topffloor = lowestceilingffloor;
 			}
 
-			// Don't overwrite still valid info from portals here.
-			if ((open.lowfloorthroughportal & 1) && lowestfloorset[0]) open.lowfloorthroughportal &= ~1;
-			if ((open.lowfloorthroughportal & 2) && lowestfloorset[1]) open.lowfloorthroughportal &= ~2;
-
-			double low1 = (open.lowfloorthroughportal & 1) ? open.lowfloor : lowestfloor[0];
-			double low2 = (open.lowfloorthroughportal & 2) ? open.lowfloor : lowestfloor[1];
-			open.lowfloor = min(low1, low2);
+			// A local 3D floor can catch the actor before it reaches the portal.
+			if (open.lowfloorthroughportal)
+			{
+				sector_t *sectors[2] = { linedef->frontsector, linedef->backsector };
+				for (int j = 0; j < 2; ++j)
+				{
+					const int side = 1 << j;
+					if (!(open.lowfloorthroughportal & side)) continue;
+					if (lowestfloorset[j])
+						open.lowfloorthroughportal &= ~side;
+					else
+						lowestfloor[j] = NextLowestFloorAt(sectors[j], x, y,
+							sectors[j]->GetPortalPlaneZ(sector_t::floor) - EQUAL_EPSILON);
+				}
+				// Prefer local support when both sides give the same dropoff height.
+				if (lowestfloor[0] < lowestfloor[1]) open.lowfloorthroughportal &= 1;
+				else if (lowestfloor[1] < lowestfloor[0]) open.lowfloorthroughportal &= 2;
+				else if (open.lowfloorthroughportal != 3) open.lowfloorthroughportal = 0;
+			}
+			open.lowfloor = min(lowestfloor[0], lowestfloor[1]);
 		}
 	}
 }

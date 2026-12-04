@@ -82,9 +82,13 @@ public:
 
 	void ApplyProperties(FDynamicLight * light) const;
 	FName GetName() const { return m_Name; }
+	int GetType() const { return m_type; }	// HEADoom fake-light flicker (HC_FakeLightNow)
+	double GetParameter() const { return m_Param; }
 	void SetParameter(double p) { m_Param = p; }
 	void SetArg(int arg, int val) { m_Args[arg] = val; }
 	int GetArg(int arg) { return m_Args[arg]; }
+	const DVector3 &GetOffset() const { return m_Pos; }
+	LightFlags GetFlags() const { return m_lightFlags; }
 	uint8_t GetAttenuate() const { return m_attenuate; }
 	void SetOffset(float* ft) { m_Pos.X = ft[0]; m_Pos.Z = ft[1]; m_Pos.Y = ft[2]; }
 	void SetSubtractive(bool subtract) { if (subtract) m_lightFlags |= LF_SUBTRACTIVE; else m_lightFlags &= ~LF_SUBTRACTIVE; }
@@ -205,6 +209,9 @@ struct FLightNode
 	FDynamicLight * lightsource;
 };
 
+// HEADoom: hc_light_intensity / hc_light_size (a_dynlight.cpp), every dynamic light, applied on the fly
+extern float hc_lightint_f, hc_lightsize_f;
+
 struct FDynamicLightTouchLists
 {
 	TArray<FSection*> flat_tlist;
@@ -235,13 +242,13 @@ struct FDynamicLight
 
 
 	bool IsActive() const { return m_active; }
-	float GetRadius() const { return (IsActive() ? m_currentRadius * 2.f : 0.f); }
+	float GetRadius() const { return (IsActive() ? m_currentRadius * 2.f * hc_lightsize_f : 0.f); }
 	int GetRed() const { return pArgs[LIGHT_RED]; }
 	int GetGreen() const { return pArgs[LIGHT_GREEN]; }
 	int GetBlue() const { return pArgs[LIGHT_BLUE]; }
 	int GetIntensity() const { return pArgs[LIGHT_INTENSITY]; }
 	int GetSecondaryIntensity() const { return pArgs[LIGHT_SECONDARY_INTENSITY]; }
-	double GetLightDefIntensity() const { return lightDefIntensity; }
+	double GetLightDefIntensity() const { return lightDefIntensity * hc_lightint_f; }
 	int GetTimer() const { return Level->LocalWorldTimer; }
 
 	bool IsSubtractive() const { return !!((*pLightFlags) & LF_SUBTRACTIVE); }
@@ -300,6 +307,11 @@ public:
 	bool visibletoplayer;
 	bool shadowmapped;
 	bool fastmoving = false;	// moving too fast for its shadows to be worth drawing
+	bool hcSectorsMoved = false;
+	double hcHeightSig = 0;	// heights of the touched and door sectors at the last check (a_dynlight.cpp UpdateLocation)
+	TArray<double> hcDoorZ;	// their floor + ceiling heights when linked: an instant change (broken wall) relinks too
+	int hcDoorsGen = 0;	// hc_lightdoorsgen when linked (gl_light_shadowmap_doors toggled: relink)
+	TArray<sector_t *> hcDoors;	// closed doors that stopped this light (a_dynlight.cpp HC_LineShut)	// a touched or door sector moved last check: relink once more after it stops
 	uint8_t lighttype;
 	bool owned;
 	bool swapped;

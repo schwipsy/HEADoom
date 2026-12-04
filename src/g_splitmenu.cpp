@@ -24,6 +24,8 @@
 #include "g_levellocals.h"
 #include "events.h"
 #include "vm.h"
+#include "d_net.h"
+#include "d_protocol.h"
 
 int G_GetLocalPlayers(int out[MAXPLAYERS]);
 
@@ -270,6 +272,18 @@ bool G_QueueSplitMenuNetEvent(const FString& name, int arg1, int arg2, int arg3,
 // A network event sent on behalf of a local splitscreen player (run in the next G_Ticker).
 void G_QueueSplitNetEvent(int player, const FString& name, int arg1, int arg2, int arg3, bool manual)
 {
+	if (netgame)
+	{
+		// Online it must reach every PC (G_SplitNetCommand runs it there).
+		Net_WriteInt8(DEM_SPLITNETEVENT);
+		Net_WriteInt8(player);
+		Net_WriteString(name.GetChars());
+		Net_WriteInt32(arg1);
+		Net_WriteInt32(arg2);
+		Net_WriteInt32(arg3);
+		Net_WriteInt8(manual);
+		return;
+	}
 	SplitNetEvents.Push({ player, name, { arg1, arg2, arg3 }, manual });
 }
 

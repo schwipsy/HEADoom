@@ -967,7 +967,7 @@ bool PIT_CheckLine(FMultiBlockLinesIterator &mit, FMultiBlockLinesIterator::Chec
 	DVector2 ref = FindRefPoint(ld, cres.Position.XY());
 	FLineOpening open;
 
-	P_LineOpening(open, tm.thing, ld, ref, &cres.Position, cres.portalflags);
+	P_LineOpening(open, tm.thing, ld, ref, &cres.Position, cres.portalflags | FFCF_PORTALDROPOFF);
 	// Use the same rules for stepping through a portal as for non-portal case.
 	bool ismissile = (tm.thing->flags & MF_MISSILE) && !(tm.thing->flags6 & MF6_STEPMISSILE) && !(tm.thing->flags3 & MF3_FLOORHUGGER);
 	if (!ismissile && !tm.thing->Sector->PortalBlocksMovement(sector_t::ceiling))
@@ -1464,6 +1464,14 @@ bool PIT_CheckThing(FMultiBlockThingsIterator &it, FMultiBlockThingsIterator::Ch
 			}
 			else return unblocking;	// This may not really make sense, but Heretic depends on the broken implementation.
 		}
+	}
+
+	// +BULLETPENETRATION: projectiles damage it but are not stopped by it
+	if ((thing->flags9 & MF9_BULLETPENETRATION) && (tm.thing->flags & MF_MISSILE))
+	{
+		if ((thing->flags & MF_SHOOTABLE) && tm.thing->target != thing && topz >= tm.thing->Z() && tm.thing->Top() >= thing->Z())
+			P_DamageMobj(thing, tm.thing, tm.thing->target, tm.thing->GetMissileDamage((tm.thing->flags4 & MF4_STRIFEDAMAGE) ? 3 : 7, 1), tm.thing->DamageType);
+		return true;
 	}
 
 	// Call the script callback. This must be done before any other checks that perform some actual action or may already return a 'block'.
@@ -4603,6 +4611,7 @@ struct Origin
 	bool UseThruBits;
 	bool Spectral;
 	uint32_t ThruBits;
+	TArray<std::pair<AActor *, double>> Passed;	// +BULLETPENETRATION actors the trace went through (damaged afterwards)
 };
 
 static ETraceStatus CheckForActor(FTraceResults &res, void *userdata)
@@ -4613,6 +4622,12 @@ static ETraceStatus CheckForActor(FTraceResults &res, void *userdata)
 	}
 
 	Origin *data = (Origin *)userdata;
+
+	if (res.Actor->flags9 & MF9_BULLETPENETRATION)
+	{
+		data->Passed.Push({ res.Actor, res.Distance });
+		return TRACE_Skip;
+	}
 
 	// Skip actors if the puff has:
 	// 1. THRUACTORS
@@ -4781,8 +4796,30 @@ AActor *P_LineAttack(AActor *t1, DAngle angle, double distance,
 	}
 
 	// Perform the trace.
-	if (!Trace(tempos, t1->Sector, direction, distance, MF_SHOOTABLE,
-		ML_BLOCKEVERYTHING | ML_BLOCKHITSCAN, t1, trace, tflags, CheckForActor, &TData))
+	bool traceHit = Trace(tempos, t1->Sector, direction, distance, MF_SHOOTABLE,
+		ML_BLOCKEVERYTHING | ML_BLOCKHITSCAN, t1, trace, tflags, CheckForActor, &TData);
+
+	// +BULLETPENETRATION things the shot went through (before what it finally hit) take the damage but do not stop it.
+	// A 3D floor whose control sector has SECMF_BULLETPASS (3D glass) is damaged and the shot goes on behind it (4 times at most).
+	for (int pass = 0; ; pass++)
+	{
+		if (damage > 0 && !nointeract)
+		{
+			for (auto &pa : TData.Passed)
+				if ((!traceHit || pa.second <= trace.Distance) && !(pa.first->ObjectFlags & OF_EuthanizeMe))
+					P_DamageMobj(pa.first, t1, t1, damage, damageType, DMG_USEANGLE | pflag, t1->AngleTo(pa.first));
+		}
+		if (!traceHit || pass >= 4 || nointeract || trace.HitType == TRACE_HitActor || trace.Tier != TIER_FFloor || !trace.ffloor || !trace.ffloor->model
+			|| !(trace.ffloor->model->MoreFlags & SECMF_BULLETPASS) || trace.Distance + 1 >= distance) break;
+		P_GeometryLineAttack(trace, t1, damage, damageType);
+		tempos = trace.HitPos + direction;
+		distance -= trace.Distance + 1;
+		TData.Passed.Clear();
+		traceHit = Trace(tempos, t1->Level->PointInSector(tempos.XY()), direction, distance, MF_SHOOTABLE,
+			ML_BLOCKEVERYTHING | ML_BLOCKHITSCAN, t1, trace, tflags, CheckForActor, &TData);
+	}
+
+	if (!traceHit)
 	{ // hit nothing
 		if (!nointeract && puffDefaults && puffDefaults->ActiveSound.isvalid())
 		{ // Play miss sound
@@ -5971,6 +6008,18 @@ bool P_PeekUse(AActor *usething)
 	{
 		VIndex = GetVirtualIndex(RUNTIME_CLASS(AActor), "Used");
 		baseUsed = RUNTIME_CLASS(AActor)->Virtuals[VIndex];
+	}
+
+	// Same aim check as P_TalkFacing: a character with a conversation in front of us
+	if (usething->player)
+	{
+		static const double angleofs[] = { 0, 90./16, -90./16 };
+		FTranslatedLineTarget t;
+		for (double angle : angleofs)
+		{
+			P_AimLineAttack(usething, usething->Angles.Yaw + DAngle::fromDeg(angle), TALKRANGE, &t, DAngle::fromDeg(35.), ALF_FORCENOSMART | ALF_CHECKCONVERSATION | ALF_PORTALRESTRICT);
+			if (t.linetarget != nullptr && t.linetarget->Conversation != nullptr && t.linetarget->health > 0) return true;
+		}
 	}
 
 	DVector2 start = usething->GetPortalTransition(usething->Height / 2).XY();

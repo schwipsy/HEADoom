@@ -134,6 +134,16 @@ int FName::NameManager::FindName (const char *text, size_t textLen, bool noCreat
 
 int FName::NameManager::FindName (const std::string_view str, bool noCreate)
 {
+	// HEADoom: look short names up without a heap copy (the map takes a string_view key). Every name made from text
+	// (script CVar.GetCVar, class and state names at run time) went through a std::string allocation here.
+	char buf[128];
+	if (str.size() < sizeof(buf))
+	{
+		for (size_t i = 0; i < str.size(); i++) buf[i] = absl::ascii_tolower(str[i]);
+		auto found = StringToName.find(std::string_view(buf, str.size()));
+		if (found != StringToName.end()) return found->second;
+		if (noCreate) return 0;
+	}
 	auto lowered = absl::AsciiStrToLower(str);
 	auto nameIndex = StringToName.find(lowered);
 	if (nameIndex != StringToName.end()) {

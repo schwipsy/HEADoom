@@ -294,7 +294,8 @@ const FDefaultShader defaultshaders[] =
 	{"Jagged Fuzz", "shaders/glsl/fuzz_jagged.fp", "shaders/glsl/material_normal.fp", ""},
 	{"Noise Fuzz", "shaders/glsl/fuzz_noise.fp", "shaders/glsl/material_normal.fp", ""},
 	{"Smooth Noise Fuzz", "shaders/glsl/fuzz_smoothnoise.fp", "shaders/glsl/material_normal.fp", ""},
-	{"Software Fuzz", "shaders/glsl/fuzz_software.fp", "shaders/glsl/material_normal.fp", ""},
+	{"Software Fuzz",	"shaders/glsl/fuzz_software.fp", "shaders/glsl/material_normal.fp", ""},
+	{"Automatic Normal", "shaders/glsl/func_normal.fp", "shaders/glsl/material_normal.fp", "#define AUTONORMAL\n#define NORMALMAP\n"},
 	{nullptr,nullptr,nullptr,nullptr}
 };
 

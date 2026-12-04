@@ -24,6 +24,8 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <cmath>
+#include <limits>
 
 #ifdef _WIN32
 #include <io.h>
@@ -46,6 +48,7 @@
 #include "m_argv.h"
 #include "m_random.h"
 #include "p_local.h"
+#include "p_trace.h"
 #include "po_man.h"
 #include "printf.h"
 #include "s_music.h"
@@ -57,6 +60,7 @@ int G_GetLocalPlayers(int out[MAXPLAYERS]);
 #include "v_draw.h"
 #include "v_font.h"
 #include "vm.h"
+#include "i_time.h"
 
 // EXTERNAL DATA DEFINITIONS -------------------------------------------------
 
@@ -316,6 +320,10 @@ void S_Start()
 //
 //==========================================================================
 
+// HEADoom: load every sound at map start, so the first shot, explosion or wall break does not stop the game to read and
+// decode its sound (measured: one wall-break sound 82 ms, first shots 3-9 ms each). Costs load time and sound memory.
+// 0 = stock (only the sounds of things in the map; the rest load when first played).
+CVAR(Bool, hc_sound_preload, true, CVAR_ARCHIVE)
 void S_PrecacheLevel(FLevelLocals* Level)
 {
 	if (GSnd && Level == primaryLevel)
@@ -343,7 +351,11 @@ void S_PrecacheLevel(FLevelLocals* Level)
 		{
 			soundEngine->MarkUsed(snd);
 		}
+		if (hc_sound_preload)
+			for (unsigned i = 1; i < soundEngine->GetNumSounds(); i++) soundEngine->MarkUsed(FSoundID::fromInt(i));
+		const uint64_t t0 = I_msTime();
 		soundEngine->CacheMarkedSounds();
+		DPrintf(DMSG_NOTIFY, "sound precache: %u sounds known, %d ms\n", soundEngine->GetNumSounds(), int(I_msTime() - t0));
 	}
 }
 
@@ -622,7 +634,12 @@ void S_PlaySoundPitch(AActor *a, int chan, EChanFlags flags, FSoundID sid, float
 	}
 	else
 	{
-		if (a->CheckLocalView())
+		// Splitscreen: local-only sounds of any local player's actor or camera, not just player 1's
+		bool local = a->CheckLocalView();
+		int locals[MAXPLAYERS];
+		for (int i = 1, n = local ? 0 : G_GetLocalPlayers(locals); i < n && !local; i++)
+			local = players[locals[i]].mo == a || players[locals[i]].camera == a;
+		if (local)
 		{
 			if (!(flags & CHANF_NOSTOP) || !soundEngine->IsSourcePlayingSomething(SOURCE_None, nullptr, chan, sid))
 			{
@@ -781,6 +798,270 @@ bool S_IsActorPlayingSomething (AActor *actor, int channel, FSoundID sound_id)
 //
 //==========================================================================
 
+CVAR(Bool, hc_autoreverb, true, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+CVAR(Float, hc_autoreverb_amount, 1.0f, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+
+enum AutoReverbRoom { ReverbRoom, ReverbCorridor, ReverbHall, ReverbBigHall, ReverbOutdoors };
+
+#define REVERB_CONFIG (CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+CVAR(Float, hc_autoreverb_room_reach, 768.f, REVERB_CONFIG)
+CVAR(Float, hc_autoreverb_corridor_width, 160.f, REVERB_CONFIG)
+CVAR(Float, hc_autoreverb_corridor_ratio, 2.5f, REVERB_CONFIG)
+CVAR(Float, hc_autoreverb_hall_area, 45000.f, REVERB_CONFIG)
+CVAR(Float, hc_autoreverb_hall_height, 144.f, REVERB_CONFIG)
+CVAR(Float, hc_autoreverb_hall_openness, 0.25f, REVERB_CONFIG)
+CVAR(Float, hc_autoreverb_bighall_area, 180000.f, REVERB_CONFIG)
+CVAR(Float, hc_autoreverb_bighall_height, 160.f, REVERB_CONFIG)
+CVAR(Float, hc_autoreverb_bighall_openness, 0.5f, REVERB_CONFIG)
+CVAR(Float, hc_autoreverb_view_near, 96.f, REVERB_CONFIG)
+CVAR(Float, hc_autoreverb_view_far, 512.f, REVERB_CONFIG)
+CVAR(Float, hc_autoreverb_view_amount, 0.65f, REVERB_CONFIG)
+
+#define REVERB_PROFILE(room, preset, wetness) \
+	CVAR(String, hc_autoreverb_##room##_preset, preset, REVERB_CONFIG) \
+	CVAR(Float, hc_autoreverb_##room##_wetness, wetness, REVERB_CONFIG) \
+	CVAR(Float, hc_autoreverb_##room##_decay, 0.f, REVERB_CONFIG)
+REVERB_PROFILE(room, "Room", 1.f)
+REVERB_PROFILE(corridor, "Hallway", 1.f)
+REVERB_PROFILE(hall, "Auditorium", 1.f)
+REVERB_PROFILE(bighall, "Concert Hall", 1.f)
+REVERB_PROFILE(outdoors, "Plain", 1.f)
+#undef REVERB_PROFILE
+#undef REVERB_CONFIG
+
+static struct
+{
+	ReverbContainer Effect = {nullptr, "Auto Reverb", 0, false, false, {}, false, true};
+	float Gain = 1.f;
+	uint64_t NextUpdate = 0;
+	uint64_t NextTrace = 0;
+	const AActor *Camera = nullptr;
+	const sector_t *Sector = nullptr;
+	float Samples[3] = {0, 0, 0};
+	unsigned Sample = 0;
+} AutoReverbListener;
+
+void S_ClassifyReverb(FLevelLocals *level)
+{
+	AutoReverbListener.Camera = nullptr;
+	auto &rooms = level->AutoReverb;
+	rooms.Clear();
+	if (!GSnd || level->DefaultEnvironment != 0) return;
+
+	rooms.Resize(level->sectors.Size());
+	for (auto &room : rooms) room = {};
+
+	// One interior sample per sector. Disconnected pieces share its measurements.
+	const auto reach = clamp(float(hc_autoreverb_room_reach), 64.f, 4096.f);
+	constexpr double diagonal = 0.7071067811865476;
+	const DVector3 axes[] = {{1, 0, 0}, {0, 1, 0}, {diagonal, diagonal, 0}, {-diagonal, diagonal, 0}};
+	for (const auto &sub : level->subsectors)
+	{
+		auto *sec = sub.sector;
+		if (!sec || !sub.numlines || level->Zones[sec->ZoneNumber].Authored) continue;
+		auto &room = rooms[sec->Index()];
+		if (room.Valid) continue;
+		room.Valid = true;
+		room.Sky = sec->GetTexture(sector_t::ceiling) == skyflatnum;
+		if (room.Sky) continue;
+
+		DVector2 point(0, 0);
+		for (unsigned i = 0; i < sub.numlines; ++i)
+			point += sub.firstline[i].v1->fPos();
+		point /= sub.numlines;
+		const double floor = sec->floorplane.ZatPoint(point);
+		const double height = sec->ceilingplane.ZatPoint(point) - floor;
+		if (height <= 0) continue;
+		room.Height = float(height);
+
+		const DVector3 origin(point.X, point.Y, floor + min(48.0, height * 0.5));
+		const auto distance = [&](const DVector3 &direction)
+		{
+			FTraceResults hit;
+			if (Trace(origin, sec, direction, reach, {}, ML_ZONEBOUNDARY | ML_BLOCKEVERYTHING,
+				nullptr, hit, TRACE_PortalRestrict))
+				return hit.Distance;
+			room.Openness += 1.f / 8.f;
+			return double(reach);
+		};
+
+		double spans[4];
+		for (unsigned i = 0; i < 4; ++i)
+			spans[i] = distance(axes[i]) + distance(-axes[i]);
+		// Use the tighter of the two rectangles so diagonal corridors retain their aspect.
+		const unsigned axis = spans[0] * spans[1] <= spans[2] * spans[3] ? 0 : 2;
+		room.Area = float(spans[axis] * spans[axis + 1]);
+		room.Width = float(min(spans[axis], spans[axis + 1]));
+		room.Aspect = float(max(spans[axis], spans[axis + 1]) / max(1.0, double(room.Width)));
+	}
+}
+
+static AutoReverbRoom ClassifyRoom(const AutoReverbGeometry &room)
+{
+	if (room.Sky) return ReverbOutdoors;
+	if (room.Width < hc_autoreverb_corridor_width && room.Aspect > hc_autoreverb_corridor_ratio)
+		return ReverbCorridor;
+	if (room.Height >= hc_autoreverb_bighall_height && (room.Area >= hc_autoreverb_bighall_area ||
+		room.Openness >= clamp(float(hc_autoreverb_bighall_openness), 0.f, 1.f)))
+		return ReverbBigHall;
+	if (room.Area >= hc_autoreverb_hall_area || room.Height >= hc_autoreverb_hall_height ||
+		room.Openness >= clamp(float(hc_autoreverb_hall_openness), 0.f, 1.f))
+		return ReverbHall;
+	return ReverbRoom;
+}
+
+// Blend the parameters consumed by OpenAL in place. Gain values in the preset
+// are in millibels, so their interpolation is logarithmic in linear gain.
+static bool BlendReverb(REVERB_PROPERTIES &to, const REVERB_PROPERTIES &from, float amount, bool settle = false)
+{
+	bool changed = false;
+#define BLEND(field) do { \
+	const double delta = double(from.field) - to.field; \
+	double next = to.field + delta * amount; \
+	if (std::numeric_limits<decltype(to.field)>::is_integer) next = std::round(next); \
+	if (settle && (next == to.field || std::abs(delta) < 0.0001)) next = from.field; \
+	const auto value = static_cast<decltype(to.field)>(next); \
+	changed |= value != to.field; \
+	to.field = value; \
+} while (0)
+	BLEND(EnvSize);
+	BLEND(EnvDiffusion);
+	BLEND(Room);
+	BLEND(RoomHF);
+	BLEND(RoomLF);
+	BLEND(DecayTime);
+	BLEND(DecayHFRatio);
+	BLEND(DecayLFRatio);
+	BLEND(Reflections);
+	BLEND(ReflectionsDelay);
+	BLEND(ReflectionsPan0);
+	BLEND(ReflectionsPan1);
+	BLEND(ReflectionsPan2);
+	BLEND(Reverb);
+	BLEND(ReverbDelay);
+	BLEND(ReverbPan0);
+	BLEND(ReverbPan1);
+	BLEND(ReverbPan2);
+	BLEND(EchoTime);
+	BLEND(EchoDepth);
+	BLEND(ModulationTime);
+	BLEND(ModulationDepth);
+	BLEND(AirAbsorptionHF);
+	BLEND(HFReference);
+	BLEND(LFReference);
+	BLEND(RoomRolloffFactor);
+#undef BLEND
+	if (settle || amount >= 0.5f)
+	{
+		changed |= to.Flags != from.Flags;
+		to.Flags = from.Flags;
+	}
+	return changed;
+}
+
+static void AutoReverbProfile(AutoReverbRoom room, REVERB_PROPERTIES &properties, float &gain)
+{
+	struct Profile
+	{
+		const FStringCVarRef &Preset;
+		const FFloatCVarRef &Wetness;
+		const FFloatCVarRef &Decay;
+		const char *Fallback;
+	};
+#define PROFILE(room, fallback) {hc_autoreverb_##room##_preset, hc_autoreverb_##room##_wetness, hc_autoreverb_##room##_decay, fallback}
+	static const Profile profiles[] = {PROFILE(room, "Room"), PROFILE(corridor, "Hallway"),
+		PROFILE(hall, "Auditorium"), PROFILE(bighall, "Concert Hall"), PROFILE(outdoors, "Plain")};
+#undef PROFILE
+	const auto &profile = profiles[room];
+	const auto *preset = S_FindEnvironment(profile.Preset);
+	if (!preset) preset = S_FindEnvironment(profile.Fallback);
+	properties = (preset ? preset : DefaultEnvironments[0])->Properties;
+	if (profile.Decay > 0)
+		properties.DecayTime = clamp(float(profile.Decay), 0.1f, 20.f);
+	gain = clamp(float(profile.Wetness), 0.f, 2.f);
+}
+
+static void UpdateAutoReverb(AActor *camera, const AutoReverbGeometry &geometry, SoundListener &listener)
+{
+	auto &state = AutoReverbListener;
+	const auto now = I_msTime();
+	const bool fresh = state.Camera != camera;
+	if (fresh || state.Sector != camera->Sector)
+	{
+		state.Camera = camera;
+		state.Sector = camera->Sector;
+		if (fresh) state.NextUpdate = state.NextTrace = now;
+		state.Sample = 0;
+		for (float &sample : state.Samples) sample = 0;
+	}
+
+	if (now >= state.NextUpdate)
+	{
+		const auto elapsed = now - state.NextUpdate + 50;
+		state.NextUpdate = now + 50;
+		const auto influence = clamp(float(hc_autoreverb_view_amount), 0.f, 1.f);
+		if (influence > 0 && now >= state.NextTrace)
+		{
+			state.NextTrace = now + 100;
+			const double far = clamp(float(hc_autoreverb_view_far), 2.f, 2048.f);
+			const double near = clamp(double(hc_autoreverb_view_near), 1.0, far - 1);
+			const int offsets[] = {0, -20, 20};
+			const auto yaw = camera->Angles.Yaw + DAngle::fromDeg(offsets[state.Sample]);
+			const auto pitch = camera->Angles.Pitch;
+			const DVector3 direction(yaw.Cos() * pitch.Cos(), yaw.Sin() * pitch.Cos(), -pitch.Sin());
+			const auto position = camera->Pos();
+			const DVector3 origin(position.X, position.Y,
+				camera->player ? camera->player->viewz : position.Z + camera->GetCameraHeight());
+			FTraceResults hit;
+			const bool blocked = Trace(origin, camera->Sector, direction, far, MF_SOLID,
+				ML_ZONEBOUNDARY | ML_BLOCKEVERYTHING, camera, hit, TRACE_NoSky | TRACE_PortalRestrict);
+			const double distance = blocked ? hit.Distance : far;
+			float openness = float(clamp((distance - near) / (far - near), 0.0, 1.0) * 2 - 1);
+			if (hit.HitType == TRACE_HitActor)
+				openness = float(clamp(distance / near, 0.0, 1.0) - 0.5);
+			state.Samples[state.Sample] = openness;
+			state.Sample = (state.Sample + 1) % 3;
+		}
+
+		const auto room = ClassifyRoom(geometry);
+		REVERB_PROPERTIES target;
+		float gain;
+		AutoReverbProfile(room, target, gain);
+		const float view = influence * (state.Samples[0] + state.Samples[1] + state.Samples[2]) / 3.f;
+		if (view != 0)
+		{
+			const auto other = view < 0 ? ReverbRoom :
+				(room == ReverbOutdoors ? ReverbOutdoors : room == ReverbBigHall ? ReverbBigHall :
+				 room == ReverbHall ? ReverbBigHall : ReverbHall);
+			if (other != room)
+			{
+				REVERB_PROPERTIES directional;
+				float directionalGain;
+				AutoReverbProfile(other, directional, directionalGain);
+				BlendReverb(target, directional, std::abs(view));
+				gain += (directionalGain - gain) * std::abs(view);
+			}
+		}
+		gain *= clamp(float(hc_autoreverb_amount), 0.f, 2.f);
+		if (fresh)
+		{
+			state.Effect.Properties = target;
+			state.Gain = gain;
+			state.Effect.Modified = true;
+		}
+		else
+		{
+			const float step = 1.f - std::exp(-float(elapsed) / 200.f);
+			const float nextGain = std::abs(gain - state.Gain) < 0.0001f
+				? gain : state.Gain + (gain - state.Gain) * step;
+			state.Effect.Modified |= BlendReverb(state.Effect.Properties, target, step, true);
+			state.Gain = nextGain;
+		}
+	}
+	listener.Environment = &state.Effect;
+	listener.ReverbGain = state.Gain;
+}
+
 static void S_SetListener(AActor *listenactor)
 {
 	SoundListener listener;
@@ -796,11 +1077,20 @@ static void S_SetListener(AActor *listenactor)
 		listener.position = listenactor->SoundPos();
 		listener.underwater = listenactor->waterlevel == 3;
 		assert(primaryLevel->Zones.Size() > listenactor->Sector->ZoneNumber);
-		listener.Environment = primaryLevel->Zones[listenactor->Sector->ZoneNumber].Environment;
+		const auto &zone = primaryLevel->Zones[listenactor->Sector->ZoneNumber];
+		listener.Environment = zone.Environment;
+		const unsigned sectorIndex = listenactor->Sector->Index();
+		const auto &presets = primaryLevel->AutoReverb;
+		if (hc_autoreverb && !zone.Authored && !listener.underwater &&
+			listenactor->Level == primaryLevel && sectorIndex < presets.Size() && presets[sectorIndex].Valid)
+			UpdateAutoReverb(listenactor, presets[sectorIndex], listener);
+		else
+			AutoReverbListener.Camera = nullptr;
 		listener.valid = true;
 	}
 	else
 	{
+		AutoReverbListener.Camera = nullptr;
 		listener.angle = 0;
 		listener.position.Zero();
 		listener.velocity.Zero();

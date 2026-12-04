@@ -66,7 +66,7 @@ void VkPPRenderState::Draw()
 	else if (Output.Type == PPTextureType::SwapChain)
 		key.OutputFormat = fb->GetFramebufferManager()->SwapChain->Format().format;
 	else if (Output.Type == PPTextureType::ShadowMap)
-		key.OutputFormat = VK_FORMAT_R32_SFLOAT;
+		key.OutputFormat = VK_FORMAT_R32G32B32A32_SFLOAT;	// HEADoom: shadow map is RGBA (height blockers)
 	else
 		key.OutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 

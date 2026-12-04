@@ -29,6 +29,9 @@
 #include "doomstat.h"
 #include "serializer.h"
 #include "g_levellocals.h"
+#include "stats.h"
+#include "p_effect.h"
+#include "i_time.h"
 #include "a_dynlight.h"
 #include "actorinlines.h"
 #include "memarena.h"
@@ -335,7 +338,90 @@ void FDynamicLight::Tick()
 
 
 
-CVAR(Bool, r_extralights, true, CVAR_ARCHIVE)
+CVAR(Bool, r_extralights, false, CVAR_ARCHIVE)
+// Brightness and reach of every dynamic light, for more contrast between lit spots and shadow (1 = as defined).
+// Size also changes which surfaces each light touches (lights relink on the next tic).
+float hc_lightint_f = 1.f, hc_lightsize_f = 1.f;
+CUSTOM_CVAR(Float, hc_light_intensity, 1.2f, CVAR_ARCHIVE)
+{
+	if (self < 0.f) self = 0.f; else if (self > 4.f) self = 4.f; else hc_lightint_f = self;
+}
+CUSTOM_CVAR(Float, hc_light_size, 1.2f, CVAR_ARCHIVE)
+{
+	if (self < 0.25f) self = 0.25f; else if (self > 4.f) self = 4.f; else hc_lightsize_f = self;
+}
+EXTERN_CVAR(Bool, gl_light_shadowmap_doors)	// doom_aabbtree.cpp
+extern int hc_lightdoorsgen;
+static double HC_SecZ(const sector_t *s) { return s->floorplane.fD() * 3.0 + s->ceilingplane.fD(); }
+// stat hclights: light relinks per second (a relink walks the BSP and redoes the light's touch lists)
+static TMap<FName, int> hc_relinkByClass;	// test tool hclightowners
+static int hc_lightrelinks, hc_lightrelinksShown, hc_relinkWhy[4], hc_relinkWhyShown[4];
+static uint64_t hc_lightrelinksAt;
+ADD_STAT(hclights)
+{
+	const uint64_t now = I_msTime();
+	if (now - hc_lightrelinksAt >= 1000) { hc_lightrelinksShown = hc_lightrelinks; hc_lightrelinks = 0; for (int i = 0; i < 4; i++) { hc_relinkWhyShown[i] = hc_relinkWhy[i]; hc_relinkWhy[i] = 0; } hc_lightrelinksAt = now; }
+	int all = 0, active = 0, owned = 0, seen = 0, mapped = 0, walls = 0, flats = 0;
+	for (auto l = primaryLevel->lights; l; l = l->next)
+	{
+		all++;
+		if (!l->IsActive()) continue;
+		active++; owned += l->owned; seen += l->visibletoplayer; mapped += l->shadowmapped;
+		walls += l->touchlists.wall_tlist.Size(); flats += l->touchlists.flat_tlist.Size();
+	}
+	int parts = 0, things = 0;
+	for (auto i = primaryLevel->ActiveParticles; i != NO_PARTICLE && parts < 100000; i = primaryLevel->Particles[i].tnext) parts++;
+	for (auto &sec : primaryLevel->sectors) for (auto t = sec.thinglist; t; t = t->snext) things++;
+	FString out;
+	out.AppendFormat("particles=%d things in sectors=%d\n", parts, things);
+	out.AppendFormat("lights=%d active=%d attached=%d visible=%d shadowmapped=%d | lit walls=%d flats=%d | relinks/s=%d (moved %d, size %d, gen %d, heights %d)",
+		all, active, owned, seen, mapped, walls, flats, hc_lightrelinksShown, hc_relinkWhyShown[0], hc_relinkWhyShown[1], hc_relinkWhyShown[2], hc_relinkWhyShown[3]);
+	return out;
+}
+
+// test tool: hclightowners lists the classes that own lights, with how many and how many move
+CCMD(hclightowners)
+{
+	TMap<FName, int> all, moving;
+	auto add = [](TMap<FName, int> &m, FName n) { if (auto c = m.CheckKey(n)) (*c)++; else m.Insert(n, 1); };
+	for (auto l = primaryLevel->lights; l; l = l->next)
+	{
+		FName n = l->target ? l->target->GetClass()->TypeName : NAME_None;
+		add(all, n);
+		if (l->target && !l->target->Vel.isZero()) add(moving, n);
+	}
+	TMap<FName, int>::Iterator it(all);
+	TMap<FName, int>::Pair *pair;
+	while (it.NextPair(pair)) { auto m = moving.CheckKey(pair->Key); auto r = hc_relinkByClass.CheckKey(pair->Key); Printf("LIGHTOWNER %s %d moving %d relinks %d\n", pair->Key.GetChars(), pair->Value, m ? *m : 0, r ? *r : 0); }
+	hc_relinkByClass.Clear();
+}
+
+// HEADoom: a two-sided line whose opening is shut (closed door) stops light like a one-sided wall: the light does not
+// spread past it and it counts as a wall for shadow maps. Lights relink while a sector they touch or are stopped by
+// moves (checked every 4th tic, staggered per light), so light spills in as soon as a door opens.
+static bool HC_LineShut(const line_t *l)
+{
+	if (!gl_light_shadowmap_doors || !l || !l->backsector || l->frontsector == l->backsector) return false;
+	auto shut = [&](const DVector2 &p)
+	{
+		return min(l->frontsector->ceilingplane.ZatPoint(p), l->backsector->ceilingplane.ZatPoint(p))
+			<= max(l->frontsector->floorplane.ZatPoint(p), l->backsector->floorplane.ZatPoint(p));
+	};
+	return shut(l->v1->fPos()) && shut(l->v2->fPos());
+}
+static bool HC_SectorMoving(sector_t *s) { return s && (s->floordata || s->ceilingdata); }
+// floors or ceilings differ across the line: it can shadow by height (shadowmap.fp), so the light needs the shadow map
+static bool HC_LineStep(const line_t *l)
+{
+	if (!gl_light_shadowmap_doors || !l || !l->backsector) return false;
+	auto f = l->frontsector, b = l->backsector;
+	for (auto *v : { l->v1, l->v2 })
+	{
+		const DVector2 p = v->fPos();
+		if (fabs(f->floorplane.ZatPoint(p) - b->floorplane.ZatPoint(p)) > 0.5 || fabs(f->ceilingplane.ZatPoint(p) - b->ceilingplane.ZatPoint(p)) > 0.5) return true;
+	}
+	return false;
+}
 
 //==========================================================================
 //
@@ -390,6 +476,7 @@ void FDynamicLight::UpdateLocation()
 		}
 		radius = intensity * 2.0f;
 		if (radius < m_currentRadius * 2) radius = m_currentRadius * 2;
+		radius *= hc_lightsize_f;
 
 		// Fast lights skip shadows; lights faster than the fastest tracer (150) and, with
 		// r_extralights off, tracer lights are dropped (radius 0 unlinks them).
@@ -398,10 +485,34 @@ void FDynamicLight::UpdateLocation()
 		static const FName nTracer("_ZTracer"), nTracerSmall("_ZTracerSmall");
 		if (speed > 150. || (!r_extralights && (target->IsKindOf(nTracer) || target->IsKindOf(nTracerSmall)))) radius = 0;
 
-		if (X() != oldx || Y() != oldy || radius != oldradius)
+		bool relink = X() != oldx || Y() != oldy || radius != oldradius;
+		if (relink) hc_relinkWhy[(X() != oldx || Y() != oldy) ? 0 : 1]++;
+		if (!relink && hcDoorsGen != hc_lightdoorsgen) { relink = true; hc_relinkWhy[2]++; }
+		// Relink when a touched or door sector actually changed height since the last check. Before 2026-12-01 any sector
+		// with a mover attached counted, so after a fight (doors held open, blocked doors, rubble movers that wait) lights
+		// relinked every 4 tics for good: 55 vs 78 fps in the owner's performancespot.
+		auto heightSig = [&]()
+		{
+			double sig = 0;
+			for (int i = 0; i < touchlists.flat_tlist.SSize(); i++)
+				if (touchlists.flat_tlist[i]) sig += HC_SecZ(touchlists.flat_tlist[i]->sector) * (1 + (i & 7));
+			for (unsigned i = 0; i < hcDoors.Size(); i++) sig += HC_SecZ(hcDoors[i]) * (9 + (i & 7));
+			return sig;
+		};
+		if (!relink && gl_light_shadowmap_doors && ((uintptr_t(this) >> 6) + Level->maptime) % 4 == 0)
+		{
+			const bool moving = heightSig() != hcHeightSig;
+			relink = moving || hcSectorsMoved;	// once more after it stops
+			if (relink) hc_relinkWhy[3]++;
+			hcSectorsMoved = moving;
+		}
+		if (relink)
 		{
 			//Update the light lists
 			LinkLight();
+			hc_lightrelinks++;
+			if (target) { FName n = target->GetClass()->TypeName; if (auto c = hc_relinkByClass.CheckKey(n)) (*c)++; else hc_relinkByClass.Insert(n, 1); }
+			if (gl_light_shadowmap_doors) hcHeightSig = heightSig();
 		}
 	}
 }
@@ -568,6 +679,15 @@ void FDynamicLight::CollectWithinRadius(const DVector3 &opos, FSection *section,
 				}
 
 				auto partner = segment.partner;
+				if (partner && sidedef && HC_LineShut(sidedef->linedef))	// closed door: a wall for this light
+				{
+					hitonesidedback = true;
+					auto ld = sidedef->linedef;
+					sector_t *far = ld->frontsector == section->sector ? ld->backsector : ld->frontsector;
+					if (hcDoors.Find(far) == hcDoors.Size()) { hcDoors.Push(far); hcDoorZ.Push(HC_SecZ(far)); }
+					partner = nullptr;
+				}
+				if (partner && !hitonesidedback && sidedef && HC_LineStep(sidedef->linedef)) hitonesidedback = true;
 				if (partner)
 				{
 					FSection *sect = partner->section;
@@ -643,6 +763,9 @@ void FDynamicLight::CollectWithinRadius(const DVector3 &opos, FSection *section,
 void FDynamicLight::LinkLight()
 {
 	UnlinkLight();
+	hcDoors.Clear();
+	hcDoorZ.Clear();
+	hcDoorsGen = hc_lightdoorsgen;
 	if (radius>0)
 	{
 		// passing in radius*radius allows us to do a distance check without any calls to sqrt
@@ -913,6 +1036,175 @@ int RemoveLight(AActor *self, int _lightid)
 	return 0;
 }
 
+//==========================================================================
+//
+// GetDefLight: the index-th light the actor's current frame would have from
+// its definitions (GLDEFS, A_AttachLight), even with dynamic lights off,
+// when no light is created. Same order as SetDynamicLights.
+// Returns color, radius (0 = none or subtractive), offset x/y/z (actor space).
+//
+//==========================================================================
+
+static FLightDefaults *GetDefLight(AActor *self, int index)
+{
+	if (self->state == nullptr || index < 0) return nullptr;
+	int count = 0;
+	for (const auto def : self->UserLights) if (count++ == index) return def;
+	for (const auto asso : self->GetInfo()->LightAssociations)
+	{
+		if (asso->Sprite() == self->sprite && (asso->Frame() == self->frame || asso->Frame() == -1))
+		{
+			if (count++ == index) return const_cast<FLightDefaults *>(asso->Light());
+		}
+	}
+	if (count == 0 && self->state->Light > 0)
+	{
+		for (int i = self->state->Light; StateLights[i] != nullptr; i++)
+		{
+			if (StateLights[i] != (FLightDefaults*)-1 && count++ == index) return StateLights[i];
+		}
+	}
+	return nullptr;
+}
+
+// HEADoom fake lights: the lights the renderer uses to brighten sprites near them
+// (6 floats each: light x, y, z, reach, brightness 0-1, rgb packed as 0xRRGGBB). Filled by fakelights.zc (SendGlows).
+TArray<float> HC_FakeGlows;
+int HC_FakeGlowsGen;	// bumped on every change: FakeLightAdd (hw_sprites.cpp) rebuilds its lookup grid
+
+DEFINE_ACTION_FUNCTION(AActor, SetFakeGlows)
+{
+	PARAM_PROLOGUE;
+	PARAM_POINTER(data, TArray<double>);
+	HC_FakeGlows.Resize(data->Size() / 6 * 6);
+	for (unsigned i = 0; i < HC_FakeGlows.Size(); i++) HC_FakeGlows[i] = (float)(*data)[i];
+	HC_FakeGlowsGen++;
+	return 0;
+}
+
+// the glow object behind each HC_FakeGlows entry; only used as a key into HC_FakeLinks (never dereferenced)
+TArray<DObject *> HC_FakeGlowObjs;
+
+DEFINE_ACTION_FUNCTION(AActor, SetFakeGlowObjects)
+{
+	PARAM_PROLOGUE;
+	PARAM_POINTER(glows, TArray<DObject *>);
+	HC_FakeGlowObjs = *glows;
+	return 0;
+}
+
+// HEADoom light shadows (shadowlights.zc, separate from fake lights): x, y, z, radius per light.
+// Sprite shadows near one of them stretch away from it (hw_sprites.cpp, LightShadow).
+TArray<float> HC_ShadowLights;
+
+DEFINE_ACTION_FUNCTION(AActor, SetShadowLights)
+{
+	PARAM_PROLOGUE;
+	PARAM_POINTER(data, TArray<double>);
+	HC_ShadowLights.Resize(data->Size() / 4 * 4);
+	for (unsigned i = 0; i < HC_ShadowLights.Size(); i++) HC_ShadowLights[i] = (float)(*data)[i];
+	return 0;
+}
+
+// HEADoom fake lights: each glow (HC_FakeLight actor or wall decal) -> the light it came from, so it follows that
+// light as a dynamic light would: off when the owner's frame has no light, flickering or pulsing with its type.
+// Filled by fakelights.zc (LinkFakeLight), read by the renderer. Not saved: the glows are rebuilt on load.
+// HEADoom: tic/type/r1/r2/param/val cache what HC_FakeLightNow read from the light this tic (it runs per glow per
+// frame: a hash lookup, a field lookup by name, a walk of the light associations). Play state does not change
+// between two frames of one tic, so the result is the same; only a pulse is recomputed, for the frame's ticfrac.
+// Threads: wall-glow decals are processed on the render worker, floor glows on the main thread; an entry is only
+// ever written by one of them (different keys), and links are only added or removed by the playsim.
+struct HC_FakeLink { TObjPtr<AActor*> src; int idx; float baserad; int tic = INT_MIN; int type = 0; double r1 = 0, r2 = 0, param = 0; float val = 1.f; };
+static TMap<DObject *, HC_FakeLink> HC_FakeLinks;
+
+DEFINE_ACTION_FUNCTION(AActor, LinkFakeLight)
+{
+	PARAM_PROLOGUE;
+	PARAM_OBJECT(glow, DObject);
+	PARAM_OBJECT(src, AActor);
+	PARAM_INT(idx);
+	PARAM_FLOAT(baserad);
+	if (!glow) HC_FakeLinks.Clear();	// null: drop them all (glows rebuilt)
+	else if (!src) HC_FakeLinks.Remove(glow);
+	else { auto &l = HC_FakeLinks[glow]; l.src = src; l.idx = idx; l.baserad = float(baserad); l.tic = INT_MIN; }
+	return 0;
+}
+
+static uint32_t HC_Hash(uint32_t a, uint32_t b)	// clientside noise, same for every glow of a light in one tic
+{
+	uint32_t h = a * 0x9E3779B1u ^ (b + 0x7F4A7C15u + (a << 6) + (a >> 2));
+	h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+	return h;
+}
+
+// how bright the glow is now, as a share of what it was built with (1 = unchanged, 0 = light off)
+// shortcut: color pulse/flicker types and sector lights keep their built brightness
+float HC_FakeLightNow(DObject *glow, double ticfrac)
+{
+	auto l = HC_FakeLinks.CheckKey(glow);
+	if (!l || l->baserad <= 0) return 1.f;
+	AActor *src = l->src.Get();
+	if (!src) return 1.f;
+	const int tic = src->Level->maptime;
+	if (l->tic == tic && l->type != PulseLight) return l->val;
+	int type; double param, r1, r2;
+	if (l->tic == tic) { type = l->type; r1 = l->r1; r2 = l->r2; param = l->param; }	// a pulse: same light, new ticfrac
+	else if (l->idx < 0)	// a map-placed light actor: type in lighttype, sizes in args, parameter in its angle (AttachLight)
+	{
+		if (src->flags2 & MF2_DORMANT) { l->tic = tic; l->type = -1; l->val = 0.f; return 0.f; }
+		type = src->IntVar(NAME_lighttype);
+		r1 = src->args[LIGHT_INTENSITY]; r2 = src->args[LIGHT_SECONDARY_INTENSITY];
+		param = DAngle::fromDeg(double(src->SpawnAngle)).Normalized360().Degrees();
+	}
+	else
+	{
+		auto def = GetDefLight(src, l->idx);
+		if (!def || (def->GetFlags() & LF_SUBTRACTIVE)) { l->tic = tic; l->type = -1; l->val = 0.f; return 0.f; }
+		type = def->GetType(); param = def->GetParameter();
+		r1 = def->GetArg(LIGHT_INTENSITY); r2 = def->GetArg(LIGHT_SECONDARY_INTENSITY);
+	}
+	l->tic = tic; l->type = type; l->r1 = r1; l->r2 = r2; l->param = param;
+	const uint32_t key = uint32_t(uintptr_t(src) >> 4) ^ uint32_t(l->idx * 7919);
+	double r = r1;
+	switch (type)	// same rules as FDynamicLight::Tick
+	{
+	case FlickerLight: r = int(HC_Hash(key, tic) % 360) < int(param) ? r1 : r2; break;
+	case RandomFlickerLight: r = r1 + (r2 - r1) * (HC_Hash(key, tic / (max(int(param), 0) + 1)) & 255) / 255.; break;
+	case PulseLight:
+	{
+		const double period = max(param / TICRATE, 0.05), t = (tic + ticfrac) / TICRATE;
+		r = r1 + (r2 - r1) * 0.5 * (1 - cos(2 * M_PI * t / period));
+		break;
+	}
+	default: break;
+	}
+	// a dynamic light that shrinks loses reach and brightness at once (90 -> 10 lights almost nothing), so below its
+	// built size the glow fades with the square; above it, brighter (shortcut: the glow does not grow)
+	const double f = r / l->baserad;
+	return l->val = float(f < 1 ? f * f : min(f, 2.));
+}
+
+DEFINE_ACTION_FUNCTION(AActor, GetDefLight)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_INT(index);
+	auto def = GetDefLight(self, index);
+	int col = 0, radius = 0;
+	DVector3 ofs(0, 0, 0);
+	if (def && !(def->GetFlags() & LF_SUBTRACTIVE))
+	{
+		col = (def->GetArg(LIGHT_RED) << 16) | (def->GetArg(LIGHT_GREEN) << 8) | def->GetArg(LIGHT_BLUE);
+		radius = def->GetArg(LIGHT_INTENSITY);
+		ofs = def->GetOffset();
+	}
+	if (numret > 0) ret[0].SetInt(col);
+	if (numret > 1) ret[1].SetInt(radius);
+	if (numret > 2) ret[2].SetFloat(ofs.X);
+	if (numret > 3) ret[3].SetFloat(ofs.Y);
+	if (numret > 4) ret[4].SetFloat(ofs.Z);
+	return min(numret, 5);
+}
+
 DEFINE_ACTION_FUNCTION_NATIVE(AActor, A_RemoveLight, RemoveLight)
 {
 	PARAM_SELF_PROLOGUE(AActor);
@@ -942,6 +1234,12 @@ void FLevelLocals::DeleteAllAttachedLights()
 	{
 		a->DeleteAttachedLights();
 	}
+	// sleeping actors (STAT_DORMANT) are below STAT_FIRST_THINKING, so the loop above does not reach them
+	auto dit = GetThinkerIterator<AActor>(NAME_None, STAT_DORMANT);
+	while ((a = dit.Next()))
+	{
+		a->DeleteAttachedLights();
+	}
 }
 
 //==========================================================================
@@ -955,7 +1253,7 @@ void FLevelLocals::RecreateAllAttachedLights()
 	auto it = GetThinkerIterator<AActor>();
 	AActor * a;
 
-	while ((a=it.Next()))
+	auto recreate = [](AActor *a)
 	{
 		if (!a->IsKindOf(NAME_DynamicLight))
 		{
@@ -969,6 +1267,12 @@ void FLevelLocals::RecreateAllAttachedLights()
 				::ActivateLight(a);
 			}
 		}
-	}
+	};
+	while ((a=it.Next())) recreate(a);
+
+	// Sleeping actors (STAT_DORMANT, e.g. far wall lights) are below STAT_FIRST_THINKING, so the loop above never reaches
+	// them: after a save was loaded their lights were never created.
+	auto dit = GetThinkerIterator<AActor>(NAME_None, STAT_DORMANT);
+	while ((a = dit.Next())) recreate(a);
 }
 

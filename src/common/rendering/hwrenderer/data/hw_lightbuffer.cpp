@@ -18,6 +18,8 @@
 #include "hw_lightbuffer.h"
 #include "hw_dynlightdata.h"
 #include "shaderuniforms.h"
+#include "hw_clock.h"
+
 
 static const int ELEMENTS_PER_LIGHT = 4;			// each light needs 4 vec4's.
 static const int ELEMENT_SIZE = (4*sizeof(float));
@@ -64,6 +66,9 @@ FLightBuffer::~FLightBuffer()
 
 void FLightBuffer::Clear()
 {
+	lstat_dyn_full = lstat_full; lstat_bufused = (int)mIndex; lstat_bufsize = (int)mBufferSize; lstat_full = 0;
+	lstat_dyn_uploads = lstat_uploads; lstat_dyn_lights = lstat_lights; lstat_dyn_indexchanges = lstat_indexchanges;
+	lstat_uploads = lstat_lights = lstat_indexchanges = 0;
 	mIndex = 0;
 
 	mPipelinePos++;
@@ -103,6 +108,7 @@ int FLightBuffer::UploadLights(FDynLightData &data)
 	if (mBufferPointer == nullptr) return -1;
 	if (totalsize <= 1) return -1;	// there are no lights
 
+	lstat_uploads++; lstat_lights += (size0 + size1 + size2) / 4;
 	unsigned thisindex = mIndex.fetch_add(totalsize);
 	float parmcnt[] = { 0, float(size0), float(size0 + size1), float(size0 + size1 + size2) };
 
@@ -118,6 +124,7 @@ int FLightBuffer::UploadLights(FDynLightData &data)
 	}
 	else
 	{
+		lstat_full++;
 		return -1;	// Buffer is full. Since it is being used live at the point of the upload we cannot do much here but to abort.
 	}
 }

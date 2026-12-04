@@ -1454,6 +1454,17 @@ FBaseCVar *GetCVar(int playernum, const char *cvarname)
 	}
 }
 
+// HEADoom: script CVar.GetCVar passes a Name. Look it up as one: GetCVar(name.GetChars()) turned it back into text and
+// hashed that again (FindCVar), on every call. Returns the global cvar (nullptr if missing or CVAR_IGNORE); the caller
+// (vmthunks.cpp) redirects userinfo cvars to the player copy, as GetCVar does through callbacks->GetUserCVar.
+FBaseCVar *HC_FindCVarByName(FName name)
+{
+	auto find = name == NAME_None ? nullptr : cvarMap.CheckKey(name);
+	FBaseCVar *cvar = find ? *find : nullptr;
+	if (cvar == nullptr || (cvar->GetFlags() & CVAR_IGNORE)) return nullptr;
+	return cvar;
+}
+
 //===========================================================================
 //
 // C_CreateCVar

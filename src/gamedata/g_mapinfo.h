@@ -370,6 +370,8 @@ struct level_info_t
 	uint32_t	hazardflash;
 	int			fogdensity;
 	int			outsidefogdensity;
+	float		hcShadow[4];	// HEADoom: hc_shadowangle, hc_shadowpitch, hc_skyshadowangle, hc_skyshadowpitch (NAN = cvar)
+	int			hcTimeOfDay;	// HEADoom: hc_timeofday, outdoor light color: -1 auto (from the sky), 0 night, 1 dusk, 2 day, 3 afternoon
 	int			skyfog;
 	float		thickfogdistance;
 	float		thickfogmultiplier;

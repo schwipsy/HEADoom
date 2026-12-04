@@ -812,6 +812,13 @@ DEFINE_ACTION_FUNCTION_NATIVE(AActor, SpawnHealth, SpawnHealth)
 	ACTION_RETURN_INT(self->SpawnHealth());
 }
 
+double HW_LodDistance(AActor *thing);
+DEFINE_ACTION_FUNCTION_NATIVE(AActor, GetLodDistance, HW_LodDistance)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	ACTION_RETURN_FLOAT(HW_LodDistance(self));
+}
+
 // Why does this exist twice?
 DEFINE_ACTION_FUNCTION_NATIVE(AActor, GetSpawnHealth, SpawnHealth)
 {

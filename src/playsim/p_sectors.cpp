@@ -1227,6 +1227,7 @@ double GetFriction(const sector_t *self, int plane, double *pMoveFac)
 		 bottomglowcolor[1] = c.g / 255.f;
 		 bottomglowcolor[2] = c.b / 255.f;
 		 bottomglowcolor[3] = planes[sector_t::floor].GlowHeight;
+		 if (!bottomglowcolor[3]) bottomglowcolor[3] = HCAutoGlowHeights[sector_t::floor];
 	 }
 
 	 if (bottomglowcolor[3]> 0)
@@ -1250,56 +1251,37 @@ double GetFriction(const sector_t *self, int plane, double *pMoveFac)
  //==========================================================================
  bool sector_t::GetWallGlow(float *topglowcolor, float *bottomglowcolor)
  {
-	 bool ret = false;
-	 bottomglowcolor[3] = topglowcolor[3] = 0;
-	 auto c = planes[sector_t::ceiling].GlowColor;
-	 if (c == 0)
+	 bool visible = false;
+	 for (int plane : {sector_t::ceiling, sector_t::floor})
 	 {
-		 auto tex = TexMan.GetGameTexture(GetTexture(sector_t::ceiling));
-		 if (tex != NULL && tex->isGlowing())
+		 auto *glow = plane == sector_t::ceiling ? topglowcolor : bottomglowcolor;
+		 glow[3] = 0;
+		 auto color = planes[plane].GlowColor;
+		 if (color == 0)
 		 {
-			 if (!tex->isAutoGlowing()) tex = TexMan.GetGameTexture(GetTexture(sector_t::ceiling), true);
-			 if (tex->isGlowing())	// recheck the current animation frame.
+			 auto tex = TexMan.GetGameTexture(GetTexture(plane));
+			 if (tex && tex->isGlowing())
 			 {
-				 ret = true;
-				 tex->GetGlowColor(topglowcolor);
-				 topglowcolor[3] = (float)tex->GetGlowHeight();
+				 if (!tex->isAutoGlowing()) tex = TexMan.GetGameTexture(GetTexture(plane), true);
+				 if (tex->isGlowing())
+				 {
+					 tex->GetGlowColor(glow);
+					 glow[3] = float(tex->GetGlowHeight());
+					 visible = true;
+					 continue;
+				 }
 			 }
+			 color = HCAutoGlowColors[plane];
 		 }
+		 if (color == 0 || color == ~0u) continue;
+		 glow[0] = color.r / 255.f;
+		 glow[1] = color.g / 255.f;
+		 glow[2] = color.b / 255.f;
+		 glow[3] = planes[plane].GlowHeight;
+		 if (!glow[3]) glow[3] = HCAutoGlowHeights[plane];
+		 visible |= glow[3] > 0;
 	 }
-	 else if (c != ~0u)
-	 {
-		 topglowcolor[0] = c.r / 255.f;
-		 topglowcolor[1] = c.g / 255.f;
-		 topglowcolor[2] = c.b / 255.f;
-		 topglowcolor[3] = planes[sector_t::ceiling].GlowHeight;
-		 ret = topglowcolor[3] > 0;
-	 }
-
-	 c = planes[sector_t::floor].GlowColor;
-	 if (c == 0)
-	 {
-		 auto tex = TexMan.GetGameTexture(GetTexture(sector_t::floor));
-		 if (tex != NULL && tex->isGlowing())
-		 {
-			 if (!tex->isAutoGlowing()) tex = TexMan.GetGameTexture(GetTexture(sector_t::floor), true);
-			 if (tex->isGlowing())	// recheck the current animation frame.
-			 {
-				 ret = true;
-				 tex->GetGlowColor(bottomglowcolor);
-				 bottomglowcolor[3] = (float)tex->GetGlowHeight();
-			 }
-		 }
-	 }
-	 else if (c != ~0u)
-	 {
-		 bottomglowcolor[0] = c.r / 255.f;
-		 bottomglowcolor[1] = c.g / 255.f;
-		 bottomglowcolor[2] = c.b / 255.f;
-		 bottomglowcolor[3] = planes[sector_t::floor].GlowHeight;
-		 ret = bottomglowcolor[3] > 0;
-	 }
-	 return ret;
+	 return visible;
  }
 
 
@@ -1626,9 +1608,11 @@ int side_t::GetLightLevel (bool foggy, int baselight, int which, bool is3dlight,
 			}
 		}
 	}
-	if (!is3dlight && !(Flags & WALLF_ABSLIGHTING) && !(Flags & (WALLF_ABSLIGHTING_TIER << which)) && (!foggy || (Flags & WALLF_LIGHT_FOG)))
+	if (!is3dlight && !(Flags & (WALLF_ABSLIGHTING | (WALLF_ABSLIGHTING_TIER << which))))
 	{
-		baselight += this->Light + this->TierLights[which];
+		if (!foggy || (Flags & WALLF_LIGHT_FOG)) baselight += Light + TierLights[which];
+		// Hardware callers request fake contrast separately from the base light.
+		if (pfakecontrast) baselight += HCAutoLightLift[which];
 	}
 	return baselight;
 }

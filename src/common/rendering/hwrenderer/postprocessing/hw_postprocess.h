@@ -359,13 +359,20 @@ struct ExtractUniforms
 {
 	FVector2 Scale;
 	FVector2 Offset;
+	float Threshold;	// gl_bloom_threshold
+	float Intensity;	// gl_bloom_intensity
+	float Padding0, Padding1;
 
 	static std::vector<UniformFieldDesc> Desc()
 	{
 		return
 		{
 			{ "Scale", UniformType::Vec2, offsetof(ExtractUniforms, Scale) },
-			{ "Offset", UniformType::Vec2, offsetof(ExtractUniforms, Offset) }
+			{ "Offset", UniformType::Vec2, offsetof(ExtractUniforms, Offset) },
+			{ "Threshold", UniformType::Float, offsetof(ExtractUniforms, Threshold) },
+			{ "Intensity", UniformType::Float, offsetof(ExtractUniforms, Intensity) },
+			{ "Padding0", UniformType::Float, offsetof(ExtractUniforms, Padding0) },
+			{ "Padding1", UniformType::Float, offsetof(ExtractUniforms, Padding1) }
 		};
 	}
 };

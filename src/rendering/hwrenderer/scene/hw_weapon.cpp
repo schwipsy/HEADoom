@@ -29,6 +29,9 @@
 
 #include "hw_models.h"
 #include "hw_dynlightdata.h"
+
+bool FakeLightAdd(float px, float py, float pz, float out[3]);	// hw_sprites.cpp (HEADoom fake lights)
+static float fakel[3];
 #include "hw_material.h"
 #include "hw_lighting.h"
 #include "hw_cvars.h"
@@ -93,8 +96,7 @@ void HWDrawInfo::DrawPSprite(HUDSprite *huds, FRenderState &state)
 		state.AlphaFunc(Alpha_GEqual, thresh);
 		FTranslationID trans = huds->weapon->GetTranslation();
 		if ((huds->weapon->Flags & PSPF_PLAYERTRANSLATED)) trans = huds->owner->Translation;
-		huds->texture->KeepFullSize();
-		state.SetMaterial(huds->texture, UF_Sprite, CTF_Expand, CLAMP_XY_NOMIP, trans, huds->OverrideShader);
+		state.SetMaterial(huds->texture, UF_Sprite, CTF_Expand | CTF_WeaponScale, CLAMP_XY_NOMIP, trans, huds->OverrideShader);
 		state.Draw(DT_TriangleStrip, huds->mx, 4);
 	}
 
@@ -475,7 +477,7 @@ bool HUDSprite::GetWeaponRenderStyle(DPSprite *psp, AActor *playermo, sector_t *
 	ThingColor.a = 255;
 
 	const bool bright = isBright(psp);
-	ObjectColor = bright ? ThingColor : ThingColor.Modulate(viewsector->SpecialColors[sector_t::sprites]);
+	ObjectColor = bright ? ThingColor : ThingColor.Modulate(viewsector->GetRenderSpecialColor(sector_t::sprites));
 
 	lightlevel = lighting.lightlevel;
 	cm = lighting.cm;
@@ -749,6 +751,9 @@ void HWDrawInfo::PreparePlayerSprites2D(sector_t * viewsector, area_t in_area)
 			GetDynSpriteLight(playermo, nullptr, hudsprite.dynrgb);
 		}
 
+		if (hudsprite.RenderStyle.BlendOp != STYLEOP_Shadow && !isFullbrightScene() && FakeLightAdd(playermo->X(), playermo->Y(), playermo->Z(), fakel))
+			for (int c = 0; c < 3; c++) hudsprite.dynrgb[c] += fakel[c];	// HEADoom fake lights light the weapon too
+
 		if (!hudsprite.GetWeaponRect(this, psp, spos.X, spos.Y, player, min<double>(bobFrac, frac))) continue;
 		hudsprites.Push(hudsprite);
 	}
@@ -867,6 +872,9 @@ void HWDrawInfo::PreparePlayerSprites3D(sector_t * viewsector, area_t in_area)
 				hudsprite.dynrgb[2] = probe->Blue;
 			}
 		}
+
+		if (hudsprite.RenderStyle.BlendOp != STYLEOP_Shadow && !isFullbrightScene() && FakeLightAdd(playermo->X(), playermo->Y(), playermo->Z(), fakel))
+			for (int c = 0; c < 3; c++) hudsprite.dynrgb[c] += fakel[c];	// HEADoom fake lights light the weapon too
 
 		// [BB] In the HUD model step we just render the model and break out.
 		hudsprite.mx = spos.X;

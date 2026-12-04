@@ -38,6 +38,7 @@ extern glcycle_t drawcalls, twoD, Flush3D;
 extern glcycle_t MTWait, WTTotal;
 
 extern int iter_dlightf, iter_dlight, draw_dlight, draw_dlightf;
+extern int lstat_uploads, lstat_lights, lstat_indexchanges, lstat_dyn_uploads, lstat_dyn_lights, lstat_dyn_indexchanges, lstat_full, lstat_dyn_full, lstat_bufused, lstat_bufsize, lstat_lightsall, lstat_lightsactive;	// per frame: light-list uploads, light entries in them, light-index changes while drawing (each breaks a batch); lstat_dyn_* is the last finished frame
 extern int rendered_lines,rendered_flats,rendered_sprites,rendered_decals,render_vertexsplit,render_texsplit;
 extern int rendered_portals;
 

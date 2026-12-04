@@ -22,6 +22,7 @@
 */
 
 
+#include <algorithm>
 #include "texturemanager.h"
 #include "filesystem.h"
 #include "c_console.h"
@@ -577,7 +578,7 @@ DEFINE_ACTION_FUNCTION_NATIVE(_TexMan, UseGamePalette, UseGamePalette)
 // Average color of a texture, for effects that take the color of the surface they come off.
 // The bitmap is only read the first time a texture is asked for.
 PalEntry averageColor(const uint32_t* data, int size, int maxout);
-static int GetAverageColor(int index)
+int GetAverageColor(int index)
 {
 	static TMap<int, uint32_t> cache;
 	if (auto c = cache.CheckKey(index)) return *c;
@@ -592,6 +593,35 @@ static int GetAverageColor(int index)
 		for (int i = 0, sz = px ? bmp.GetWidth() * bmp.GetHeight() : 0; i < sz; i++)
 			if (px[i].a >= 128) { r += px[i].r; g += px[i].g; b += px[i].b; n++; }
 		if (n) col = PalEntry(255, uint8_t(r / n), uint8_t(g / n), uint8_t(b / n));
+	}
+	cache[index] = col;
+	return col;
+}
+
+// Average of a texture's brightest 3% pixels: the lamp color of a light-panel flat whose average is dark metal.
+int GetHighlightColor(int index)
+{
+	static TMap<int, uint32_t> cache;
+	if (auto c = cache.CheckKey(index)) return *c;
+	PalEntry col(255, 255, 255, 255);
+	auto tex = TexMan.GameByIndex(index, false);
+	if (tex && tex->isValid())
+	{
+		FBitmap bmp = tex->GetTexture()->GetBgraBitmap(nullptr);
+		auto px = (const PalEntry*)bmp.GetPixels();
+		TArray<PalEntry> lit;
+		for (int i = 0, sz = px ? bmp.GetWidth() * bmp.GetHeight() : 0; i < sz; i++)
+			if (px[i].a >= 128) lit.Push(px[i]);
+		if (lit.Size())
+		{
+			// Brightness plus saturation, so a red lamp beats its near-white center.
+			const auto score = [](PalEntry p) { return 2 * p.Amplitude() - std::min({p.r, p.g, p.b}); };
+			std::sort(lit.begin(), lit.end(), [&](PalEntry a, PalEntry b) { return score(a) > score(b); });
+			const unsigned n = max(1u, lit.Size() * 3 / 100);
+			uint64_t r = 0, g = 0, b = 0;
+			for (unsigned i = 0; i < n; i++) { r += lit[i].r; g += lit[i].g; b += lit[i].b; }
+			col = PalEntry(255, uint8_t(r / n), uint8_t(g / n), uint8_t(b / n));
+		}
 	}
 	cache[index] = col;
 	return col;
@@ -1090,7 +1120,9 @@ DEFINE_ACTION_FUNCTION(_CVar, FindCVar)
 {
 	PARAM_PROLOGUE;
 	PARAM_NAME(name);
-	ACTION_RETURN_POINTER(FindCVar(name.GetChars(), nullptr));
+	// HEADoom: look the Name up directly; FindCVar(name.GetChars()) turned it back into text and hashed it again
+	auto find = name == NAME_None ? nullptr : cvarMap.CheckKey(name);
+	ACTION_RETURN_POINTER(find ? *find : nullptr);
 }
 
 //=============================================================================

@@ -1016,6 +1016,33 @@ bool HWSkyboxPortal::AllowSSAO() { return false; }	// [MK] sector skyboxes don't
 //
 //-----------------------------------------------------------------------------
 
+static uint8_t SetCoverage(HWDrawInfo *di, void *node);
+
+// HEADoom: SetCoverage recursed over the whole BSP for every sector-stack / plane-mirror portal (1-3% of the main
+// thread in MAPLIGHT). Node builders store child nodes before their parent (the head is the last node), so one pass in
+// index order gives each node the OR of its children, as the recursion does. If a map breaks that order, the recursion
+// runs instead. Same flags either way. Undo: call SetCoverage(di, di->Level->HeadNode()) again in both places.
+static void HC_SetCoverageAll(HWDrawInfo *di)
+{
+	auto &nodes = di->Level->nodes;
+	const unsigned n = nodes.Size();
+	for (unsigned i = 0; i < n; i++)
+	{
+		uint8_t coverage = 0;
+		for (void *c : nodes[i].children)
+		{
+			if ((size_t)c & 1) coverage |= di->ss_renderflags[((subsector_t *)((uint8_t *)c - 1))->Index()] & SSRF_SEEN;
+			else
+			{
+				const unsigned ci = ((node_t *)c)->Index();
+				if (ci >= i) { SetCoverage(di, di->Level->HeadNode()); return; }	// not children-first: recurse
+				coverage |= di->no_renderflags[ci];
+			}
+		}
+		di->no_renderflags[i] = coverage;
+	}
+}
+
 static uint8_t SetCoverage(HWDrawInfo *di, void *node)
 {
 	if (di->Level->nodes.Size() == 0)
@@ -1049,7 +1076,7 @@ void HWSectorStackPortal::SetupCoverage(HWDrawInfo *di)
 			di->ss_renderflags[dsub->Index()] |= SSRF_SEEN;
 		}
 	}
-	SetCoverage(di, di->Level->HeadNode());
+	HC_SetCoverageAll(di);
 }
 
 //-----------------------------------------------------------------------------
@@ -1155,7 +1182,7 @@ void HWPlaneMirrorPortal::SetupCoverage(HWDrawInfo *di)
 		di->CurrentMapSections.Set(sub->mapsection);
 		di->ss_renderflags[sub->Index()] |= SSRF_SEEN;
 	}
-	SetCoverage(di, di->Level->HeadNode());
+	HC_SetCoverageAll(di);
 }
 
 bool HWPlaneMirrorPortal::Setup(HWDrawInfo *di, FRenderState &rstate, Clipper *clipper)
@@ -1362,7 +1389,7 @@ void HWHorizonPortal::DrawContents(HWDrawInfo *di, FRenderState &state)
 
 
 	state.EnableBrightmap(true);
-	state.SetMaterial(texture, UF_Texture, 0, CLAMP_NONE, NO_TRANSLATION, -1);
+	state.SetMaterial(texture, UF_Texture, CTF_MapScale, CLAMP_NONE, NO_TRANSLATION, -1);
 	state.SetObjectColor(origin->specialcolor);
 
 	SetPlaneTextureRotation(state, sp, texture);

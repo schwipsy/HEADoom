@@ -952,6 +952,7 @@ OptionValue ParticleThinModes
 OptionValue GraphicsPresets
 {
 	0, "Custom"
+	6, "$OPTVAL_GRAPHICS_POTATO"
 	1, "Very Low"
 	2, "Low"
 	3, "Medium"
@@ -977,7 +978,9 @@ OptionMenu "VideoOptions" protected
 	StaticText " "
 	Slider "$DSPLYMNU_FOV",                    fov,                    75.0, 120.0, 0.1, 1, "", 0, Gray, 1.0, "$VALFORMAT_DEGREES"
 	StaticText " "
-	Option "$DSPLYMNU_SPRITESHADOW",           r_actorspriteshadow,    SpriteShadowModes
+	Option "$DSPLYMNU_SPRITESHADOW",           hc_shadows_mode,        HCSpriteShadowModes
+	Option "$HC_MNU_SPLITOPT",               hc_splitopt,            "OnOff"
+	Option "$HC_MNU_PLAYERSHADOWS",            hc_shadows_player,      OnOff
 	Option "$DSPLYMNU_CUSTOMINVERTMAP",        cl_customizeinvulmap,   OnOff
 	ColorPicker "$DSPLYMNU_CUSTOMINVERTC1",    cl_custominvulmapcolor1
 	ColorPicker "$DSPLYMNU_CUSTOMINVERTC2",    cl_custominvulmapcolor2
@@ -996,6 +999,15 @@ OptionMenu "VideoOptions" protected
 	Slider "$DSPLYMNU_PARTICLELIFESCALE",      r_particlelifescale,    0.1, 1.0, 0.05, 2
 	Slider "$DSPLYMNU_PARTICLEDRAWDIST",       r_particledrawdist,     0, 8192, 250, 0
 	Slider "$DSPLYMNU_MAXDECALS",              cl_maxdecals,           0, 10000, 100, 0
+	Option "$HC_MNU_DECALDEPTH", hc_decaldepth, "OnOff"
+	Slider "$HC_MNU_DECALDEPTH_STRENGTH", hc_decaldepth_strength, 0, 6, 0.1, 1
+	Option "$HC_MNU_BLASTDECAL", hc_blastdecal, "OnOff"
+	Slider "$HC_MNU_BLASTDEPTH_STRENGTH", hc_blastdepth_strength, 0, 8, 0.1, 1
+	Slider "$HC_MNU_HOLE_OVERLAP", hc_hole_overlap, 1, 16, 1, 0
+	Option "$HC_MNU_WALLCHUNK", hc_wallchunk, "OnOff"
+	Slider "$HC_MNU_WALLCHUNK_HOLES", hc_wallchunk_holes, 2, 32, 1, 0
+	Slider "$HC_MNU_WALLCHUNK_RADIUS", hc_wallchunk_radius, 1, 128, 1, 0
+	Slider "$HC_MNU_FLOORHOLE_FRAC", hc_floorhole_frac, 0, 1, 0.01, 2
 	Option "$DSPLYMNU_PLAYERSPRITES",          r_drawplayersprites,    OnOff
 	Option "$DSPLYMNU_DEATHCAM",               r_deathcamera,          OnOff
 	Option "$DSPLYMNU_TELEZOOM",               telezoom,               OnOff
@@ -1091,6 +1103,14 @@ OptionValue Ratios
 	-1,  "$OPTVAL_ALL"
 }
 
+OptionValue TextureScales
+{
+	100, "100%"
+	75,  "75%"
+	50,  "50%"
+	25,  "25%"
+}
+
 OptionValue SceneScales
 {
 	1.0, "100%"
@@ -1155,6 +1175,9 @@ OptionMenu VideoModeMenu protected
 	Option "$VIDMNU_CROPASPECT",     vid_cropaspect,    CropAspect
 	Option "$VIDMNU_SCALEMODE",      vid_scalemode,     ScaleModes
 	Option "$VIDMNU_SCALEFACTOR",    vid_scalefactor,   SceneScales
+	Option "$VIDMNU_TEXSCALE",       hc_texscale,       TextureScales
+	Option "$VIDMNU_TEXSCALE_ACTORS", hc_texscale_actors, TextureScales
+	Option "$VIDMNU_TEXSCALE_WEAPONS", hc_texscale_weapons, TextureScales
 	StaticText " "
 	Option "$DSPLYMNU_VSYNC",        vid_vsync,         OnOff
 	Slider "$VIDMNU_MAXFPS",         vid_maxfps,        35, 500, 1, 0, "", 0, Gray, 1.0, "$VALFORMAT_FPS"
@@ -1379,18 +1402,13 @@ OptionValue ShadowMapQuality
 	128,  "128"
 	256,  "256"
 	512,  "512"
-	1024, "1024"
-	2048, "2048"
-	4096, "4096"
-	8192, "8192"
 }
 
 OptionValue ShadowMapFilter
 {
-	0, "$OPTVAL_NEAREST"
-	1, "$OPTVAL_PCF_LOW"
-	2, "$OPTVAL_PCF_MEDIUM"
-	3, "$OPTVAL_PCF_HIGH"
+	0, "$HC_OPTVAL_SHARP"
+	1, "$HC_OPTVAL_SMOOTH"
+	3, "$HC_OPTVAL_SMOOTHEST"
 }
 
 OptionMenu "GLTextureGLOptions" protected
@@ -1412,14 +1430,33 @@ OptionMenu "GLTextureGLOptions" protected
 	Option "$GLTEXMNU_RESIZESKN",    gl_texture_hqresize_skins,     OnOff
 	Option "$GLTEXMNU_PRECACHETEX",  gl_precache,                   YesNo
 	Option "$GLTEXMNU_SORTDRAWLIST", gl_sort_textures,              YesNo
+	Submenu "$HC_AUTONORMAL_TITLE", HCAutoNormalOptions
 	Class "GLTextureGLOptions"
+}
+
+OptionMenu "HCAutoNormalOptions" protected
+{
+	Title "$HC_AUTONORMAL_TITLE"
+	Option "$HC_AUTONORMAL_ENABLE", hc_autonormal, OnOff
+	Slider "$HC_AUTONORMAL_STRENGTH", hc_autonormal_strength, 0, 10, 0.1, 1
+	Slider "$HC_AUTONORMAL_BLUR", hc_autonormal_blur, 0, 4, 1, 0
+	Option "$HC_AUTONORMAL_INVERT", hc_autonormal_invert, OnOff
+	Slider "$HC_AUTONORMAL_CONTRAST", hc_autonormal_contrast, 0, 4, 0.1, 1
+	Slider "$HC_AUTONORMAL_DETAIL", hc_autonormal_detail, 0, 1, 0.05, 2
+	Slider "$HC_AUTONORMAL_SCALE", hc_autonormal_scale, 1, 4, 1, 0
+	Option "$HC_AUTONORMAL_FLATS", hc_autonormal_flats, OnOff
+	Option "$HC_AUTONORMAL_MODELS", hc_autonormal_models, OnOff
+	Slider "$HC_AUTONORMAL_MINSIZE", hc_autonormal_minsize, 8, 256, 8, 0
+	Slider "$HC_AUTONORMAL_SPECULAR", hc_autonormal_specular, 0, 10, 0.05, 2
+	Slider "$HC_AUTONORMAL_DIST", hc_autonormal_dist, 0, 4096, 10, 0
+	StaticText "$HC_AUTONORMAL_HELP"
 }
 
 OptionMenu "GLLightOptions" protected
 {
 	Title "$GLLIGHTMNU_TITLE"
 
-	Option "$GLLIGHTMNU_LIGHTSENABLED",         r_dynlights,          OnOff
+	Option "$HC_MNU_DYNLIGHTS",                 hc_dynlightmode,      HCDynLightModes
 	Option "$GLLIGHTMNU_LIGHTSPRITES",          gl_light_sprites,     YesNo
 	Option "$GLLIGHTMNU_LIGHTPARTICLES",        gl_light_particles,   YesNo
 	Option "$GLLIGHTMNU_LIGHTSHADOWMAP",        gl_light_shadowmap,   YesNo
@@ -1491,6 +1528,21 @@ OptionMenu "vkoptions"
 	StaticText ""
 	TextField "$VKMNU_DEVICE", vk_device
 	Option "$VKMNU_HDR",       vk_hdr, OnOff
+}
+
+OptionValue "HCSpriteShadowModes"
+{
+	0, "$OPTVAL_OFF"
+	1, "$HC_OPTVAL_SIMPLE"
+	2, "$HC_OPTVAL_COMPLEX"
+}
+
+OptionValue "HCDynLightModes"
+{
+	0, "$OPTVAL_OFF"
+	1, "$OPTVAL_LOW"
+	2, "$OPTVAL_MEDIUM"
+	3, "$OPTVAL_HIGH"
 }
 
 OptionValue "SpriteShadowModes"

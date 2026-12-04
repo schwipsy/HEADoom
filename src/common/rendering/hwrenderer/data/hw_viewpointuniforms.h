@@ -36,6 +36,8 @@ struct HWViewpointUniforms
 	VSMatrix mNormalViewMatrix;
 	FVector4 mCameraPos;
 	FVector4 mClipLine;
+	FVector4 mHCSun;	// HEADoom: xyz toward the sky shadow sun (GL space), w = normal-map relief strength (0 off)
+	FVector4 mHCSunIn;	// HEADoom: xyz toward the indoor shadow light (GL space), w unused
 
 	float mGlobVis = 1.f;
 	int mPalLightLevels = 0;

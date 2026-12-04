@@ -31,8 +31,16 @@ enum ECreateTexBufferFlags
 	CTF_CreateMask = 3,		// Flags that are relevant for hardware texture creation.
 	CTF_Indexed = 4,		// Tell the backend to create an indexed texture.
 	CTF_CheckOnly = 8,		// Only runs the code to get a content ID but does not create a texture. Can be used to access a caching system for the hardware textures.
+	CTF_MapScale = 32,
+	CTF_ActorScale = 64,
+	CTF_WeaponScale = 96,
+	CTF_ScaleMask = 96,
+	CTF_AutoNormal = 128, // Material-only flag for world geometry and eligible model skins.
 	CTF_ProcessData = 16,	// run postprocessing on the generated buffer. This is only needed when using the data for a hardware texture.
 };
+
+// Percentage for this draw use. Zero scale flags mean a full-size upload.
+int TextureUploadScale(int flags);
 
 class FHardwareTextureContainer
 {
@@ -47,7 +55,7 @@ private:
 	{
 		IHardwareTexture *hwTexture = nullptr;
 		int translation = 0;
-		bool precacheMarker;	// This is used to check whether a texture has been hit by the precacher, so that the cleanup code can delete the unneeded ones.
+		bool precacheMarker = false;	// This is used to check whether a texture has been hit by the precacher, so that the cleanup code can delete the unneeded ones.
 
 		void Delete()
 		{
@@ -95,7 +103,7 @@ private:
 		}
 		else translation &= ~0x7fffffff;
 
-		if (translation == 0 && !(scaleflags & CTF_Upscale))
+		if (translation == 0 && !(scaleflags & (CTF_Upscale | CTF_ScaleMask)))
 		{
 			return &hwDefTex[scaleflags];
 		}

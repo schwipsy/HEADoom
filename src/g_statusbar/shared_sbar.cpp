@@ -1076,7 +1076,7 @@ void DBaseStatusBar::DrawCrosshair (double ticFrac)
 	const double size = PrevCrosshairSize * (1.0 - ticFrac) + CrosshairSize * ticFrac;
 	const double x = viewwindowx + (0.5+crosshair_offset_x/2)*viewwidth;
 	const double y = viewwindowy + (0.5-crosshair_offset_y/2)*viewheight;
-	ST_DrawCrosshair(health, x, y, size);
+	ST_DrawCrosshair(health, x, y, size, nullAngle, max(0.25, viewheight / 1080.));
 }
 
 static void DrawCrosshair(DBaseStatusBar* self, double ticFrac)

@@ -307,6 +307,8 @@ public: class ShaderVariantData
 
 		FUniform4f muCameraPos;
 		FUniform4f muClipLine;
+		FUniform4f muHCSun;
+		FUniform4f muHCSunIn;
 
 		FBufferedUniform1f muGlobVis;
 		FBufferedUniform1i muPalLightLevels;
@@ -347,9 +349,7 @@ public: class ShaderVariantData
 		FBufferedUniform1f muAlphaThreshold;
 		FBufferedUniform2f muSpecularMaterial;
 		FBufferedUniform1f muTimer;
-#ifdef NPOT_EMULATION
-		FBufferedUniform2f muNpotEmulation;
-#endif
+		FBufferedUniform4f muNpotEmulation;
 		FUniform4f muFixedColormapStart;
 		FUniform4f muFixedColormapRange;
 

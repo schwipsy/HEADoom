@@ -72,6 +72,7 @@ enum MaterialShaderIndex
 	SHADER_NoiseFuzz,
 	SHADER_SmoothNoiseFuzz,
 	SHADER_SoftwareFuzz,
+	SHADER_AutoNormal,
 	FIRST_USER_SHADER
 };
 
@@ -153,6 +154,7 @@ union FContentIdBuilder
 		unsigned expand : 1;
 		unsigned scaler : 4;
 		unsigned scalefactor : 4;
+		unsigned uploadPercent : 7;
 	};
 };
 
@@ -283,7 +285,7 @@ public:
 	FTexture (int lumpnum = -1);
 
 public:
-	FTextureBuffer CreateTexBuffer(int translation, int flags = 0);
+	virtual FTextureBuffer CreateTexBuffer(int translation, int flags = 0);
 	virtual bool DetermineTranslucency();
 	bool GetTranslucency()
 	{

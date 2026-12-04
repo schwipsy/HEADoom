@@ -1944,6 +1944,8 @@ void FLevelLocals::Init()
 	flags3 = 0;
 	ImpactDecalCount = 0;
 	frozenstate = 0;
+	fxscale = 0;
+	fxacc = 0;
 
 	info = FindLevelInfo (MapName.GetChars());
 

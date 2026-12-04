@@ -13,7 +13,8 @@
 **
 ** Each preset only touches settings that cost real frame time or memory and
 ** leaves the game's look alone: the dither, color grading, texture filtering
-** mode, dynamic lights and the HUD are never changed. "Max" is the reference
+** mode and the HUD are never changed; dynamic lights only pick their hybrid level
+** (hc_dynlightmode) and are never turned back on once set Off. "Max" is the reference
 ** configuration the game was tuned with.
 **
 ** The render scale steps are 1, 1/2 and 1/3 so every rendered pixel becomes an
@@ -192,14 +193,33 @@ static struct FBackendHookInstaller
 	FBackendHookInstaller() { vid_backendChangedHook = OnBackendChanged; }
 } BackendHookInstaller;
 
+constexpr int PotatoPreset = 6;
+
+static bool UsesGLES(int preset)
+{
+	return preset == 1 || preset == PotatoPreset;
+}
+
 struct FPresetSetting
 {
 	const char *CVar;
 	const char *Values[5];	// Very Low, Low, Medium, High, Max
+	const char *PotatoValue = nullptr;
+
+	const char *ValueFor(int preset) const
+	{
+		if (preset == PotatoPreset) return PotatoValue ? PotatoValue : Values[0];
+		return Values[preset - 1];
+	}
 };
 
 static const FPresetSetting PresetSettings[] =
 {
+	{ "hc_autonormal",       { "0", "1", "1", "1", "1" }, "0" },
+	{ "hc_texscale",         { "100", "100", "100", "100", "100" }, "50" },
+	{ "hc_texscale_actors",  { "100", "100", "100", "100", "100" }, "50" },
+	{ "hc_texscale_weapons", { "100", "100", "100", "100", "100" }, "50" },
+
 	// 3D render resolution (the HUD stays at full resolution)
 	{ "vid_scalefactor",				{ "0.334", "0.5", "0.5", "1", "1" } },
 	{ "vid_scale_linear",				{ "0", "0", "0", "0", "0" } },
@@ -207,22 +227,31 @@ static const FPresetSetting PresetSettings[] =
 	// Ambient occlusion: the most expensive effect, but it also sets how dark the
 	// game looks, so every preset keeps it (Very Low uses the GLES version)
 	{ "gl_ssao",						{ "1", "1", "1", "2", "3" } },
-	{ "gl_ssao_portals",				{ "1", "1", "2", "3", "4" } },
+	{ "gl_ssao_portals",				{ "0", "1", "2", "3", "4" } },
 
 	// Dynamic light shadows
 	{ "gl_light_shadowmap",				{ "0", "0", "1", "1", "1" } },
-	{ "gl_shadowmap_quality",			{ "256", "256", "512", "512", "1024" } },
+	{ "gl_shadowmap_quality",			{ "128", "128", "128", "256", "512" } },
+	{ "gl_shadowmap_filter",			{ "0", "0", "0", "0", "3" } },
+
+	{ "hc_decaldepth",              { "0", "1", "1", "1", "1" } },
 
 	// Glow and lens
 	{ "gl_bloom",						{ "0", "0", "1", "1", "1" } },
 	{ "gl_lens",						{ "0", "0", "1", "1", "1" } },
 
+	{ "r_extralights",       { "0", "0", "0", "0", "0" } },
+
 	// Which things dynamic lights also light
 	{ "gl_light_particles",				{ "0", "0", "1", "1", "1" } },
 	{ "gl_light_sprites",				{ "0", "1", "1", "1", "1" } },
 
-	// Sprite drop shadows: 0 off, 1 default, 2 always
-	{ "r_actorspriteshadow",			{ "0", "1", "2", "2", "2" } },
+	// Sprite shadows: who casts them (2 = every thing) and how (hc_shadows_mode: 0 off, 1 simple, 2 complex)
+	{ "r_actorspriteshadow",			{ "2", "2", "2", "2", "2" } },
+	{ "hc_shadows_mode",				{ "0", "1", "2", "2", "2" } },
+
+	// Dynamic lights (hc_dynlightmode below): 1 Low, 2 Medium = hybrid, 3 High = all dynamic. Off stays Off.
+	{ "hc_dynlightmode",				{ "1", "1", "2", "2", "3" } },
 
 	// Mirrors seen through another portal (stacked sectors, line portals)
 	{ "gl_mirror_nested",				{ "0", "0", "0", "0", "1" } },
@@ -239,8 +268,15 @@ static const FPresetSetting PresetSettings[] =
 	{ "hc_ambientsmoke",				{ "0", "0", "1", "1", "2" } },
 	{ "hc_maxcasings",					{ "30", "60", "100", "200", "400" } },
 	{ "hc_maxdebris",					{ "100", "200", "350", "500", "800" } },
+	{ "hc_maxhitdebris",				{ "40", "80", "150", "250", "400" } },
 	{ "hc_maxpaper",					{ "50", "100", "150", "250", "400" } },
+	{ "hc_maxdirt",					{ "40", "80", "150", "250", "400" } },
+	{ "hc_maxgibdecals",				{ "100", "200", "300", "500", "800" } },
+	{ "hc_fxspawnrate",					{ "8", "12", "16", "24", "0" } },
+	{ "hc_tickscale",					{ "4", "3", "0", "0", "0" } },
+	{ "hc_tickscalerange",				{ "1200", "1500", "1500", "1500", "1500" } },
 	{ "hc_debrisdist",					{ "800", "1000", "1500", "2000", "3000" } },
+	{ "hc_hitdebrisdist",				{ "500", "700", "1000", "1400", "2000" } },
 	{ "hc_fxinteract",					{ "0", "0", "1", "1", "1" } },	// Low: nothing pushable, smoke stays particles
 	{ "r_particlethin",					{ "2", "2", "1", "1", "1" } },
 
@@ -253,40 +289,64 @@ static const FPresetSetting PresetSettings[] =
 	{ "gl_fxaa",						{ "0", "0", "0", "0", "0" } },
 };
 
+// HEADoom dynamic lights menu: 0 Off (fake lights only), 1 Low (hybrid, crossfade 500), 2 Medium (hybrid,
+// crossfade 900), 3 High (all dynamic). Writes r_dynlights and the mod's hc_fakelights_hybrid / _hybridfade.
+EXTERN_CVAR(Bool, r_dynlights)
+CUSTOM_CVAR(Int, hc_dynlightmode, 2, CVAR_ARCHIVE | CVAR_GLOBALCONFIG | CVAR_NOINITCALL)
+{
+	if (self < 0 || self > 3)
+	{
+		self = self < 0 ? 0 : 3;
+		return;
+	}
+	r_dynlights = self > 0;
+	if (self == 0) return;
+	static const char *fade[] = { "", "500", "900", "" };
+	UCVarValue v;
+	if (FBaseCVar *h = FindCVar("hc_fakelights_hybrid", nullptr)) { v.String = self < 3 ? "1" : "0"; h->SetGenericRep(v, CVAR_String); }
+	if (FBaseCVar *f = FindCVar("hc_fakelights_hybridfade", nullptr); f && self < 3) { v.String = fade[self]; f->SetGenericRep(v, CVAR_String); }
+}
+
+// Presets never turn dynamic lights back on: with them Off the preset skips (and ignores) hc_dynlightmode.
+static bool DynLightsOff(const char *name, FBaseCVar *cvar)
+{
+	return !stricmp(name, "hc_dynlightmode") && cvar->GetGenericRep(CVAR_Int).Int == 0;
+}
+
 static void ApplyGraphicsPreset(int preset)
 {
-	if (preset < 1 || preset > 5)
+	if (preset < 1 || preset > PotatoPreset)
 		return;
 	for (const auto &setting : PresetSettings)
 	{
 		FBaseCVar *cvar = FindCVar(setting.CVar, nullptr);
-		if (cvar == nullptr)
+		if (cvar == nullptr || DynLightsOff(setting.CVar, cvar))
 			continue;
 		UCVarValue value;
-		value.String = setting.Values[preset - 1];
+		value.String = setting.ValueFor(preset);
 		cvar->SetGenericRep(value, CVAR_String);
 	}
 
-	// Very Low runs on the GLES renderer (the lightest one); the other presets
-	// move back to Vulkan if GLES was picked by Very Low. Takes effect on restart.
+	// Potato and Very Low use GLES. The other presets switch from GLES to
+	// Vulkan. Takes effect on restart.
 	const int current = vid_preferbackend;
-	const int wanted = preset == 1 ? BACKEND_OPENGLES : (current == BACKEND_OPENGLES ? BACKEND_VULKAN : current);
+	const int wanted = UsesGLES(preset) ? BACKEND_OPENGLES : (current == BACKEND_OPENGLES ? BACKEND_VULKAN : current);
 	if (wanted != current)
 	{
 		SuppressBackendPrompt = true;
 		vid_preferbackend = wanted;
 		SuppressBackendPrompt = false;
 	}
-	// Very Low always shows the potato mode warning, even when already on GLES
-	if (wanted != current || preset == 1)
+	// Both GLES presets show the warning, even when already running GLES.
+	if (wanted != current || UsesGLES(preset))
 		PromptRendererChange(wanted);
 }
 
-// 0 = Custom (nothing applied), 1 = Very Low ... 5 = Max. The defaults of the
+// 0 = Custom (nothing applied), 1 = Very Low ... 5 = Max, 6 = Potato. The defaults of the
 // settings it controls are the Medium values.
 CUSTOM_CVAR(Int, vid_graphicspreset, 3, CVAR_ARCHIVE | CVAR_GLOBALCONFIG | CVAR_NOINITCALL)
 {
-	if (self < 0 || self > 5)
+	if (self < 0 || self > PotatoPreset)
 	{
 		self = 0;
 		return;
@@ -304,9 +364,9 @@ static const char *FirstPresetMismatch(int preset, FString *current = nullptr)
 	for (const auto &setting : PresetSettings)
 	{
 		FBaseCVar *cvar = FindCVar(setting.CVar, nullptr);
-		if (cvar == nullptr)
+		if (cvar == nullptr || DynLightsOff(setting.CVar, cvar))
 			continue;
-		const double want = atof(setting.Values[preset - 1]);
+		const double want = atof(setting.ValueFor(preset));
 		const double have = cvar->GetGenericRep(CVAR_Float).Float;
 		if (fabs(want - have) > 0.001)
 		{
@@ -314,8 +374,8 @@ static const char *FirstPresetMismatch(int preset, FString *current = nullptr)
 			return setting.CVar;
 		}
 	}
-	// Very Low means the GLES renderer, the others any other renderer
-	if ((preset == 1) != (vid_preferbackend == BACKEND_OPENGLES))
+	// Potato and Very Low select GLES. The other presets use OpenGL or Vulkan.
+	if (UsesGLES(preset) != (vid_preferbackend == BACKEND_OPENGLES))
 	{
 		if (current) current->Format("%d", *vid_preferbackend);
 		return "vid_preferbackend";
@@ -327,7 +387,11 @@ static const char *FirstPresetMismatch(int preset, FString *current = nullptr)
 // console or a mod), the preset shows as Custom.
 void G_GraphicsPresetTicker()
 {
-	if (gamestate == GS_STARTUP || vid_graphicspreset < 1 || vid_graphicspreset > 5)
+	if (gamestate == GS_STARTUP)
+		return;
+	if (!r_dynlights && hc_dynlightmode != 0)
+		hc_dynlightmode = 0;	// lights turned off elsewhere (console, old config): the menu shows Off
+	if (vid_graphicspreset < 1 || vid_graphicspreset > PotatoPreset)
 		return;
 	if (FirstPresetMismatch(vid_graphicspreset) != nullptr)
 		vid_graphicspreset = 0;
@@ -335,7 +399,7 @@ void G_GraphicsPresetTicker()
 
 CCMD(vid_presetmismatch)
 {
-	for (int i = 1; i <= 5; i++)
+	for (int i = 1; i <= PotatoPreset; i++)
 	{
 		FString cur;
 		const char *name = FirstPresetMismatch(i, &cur);

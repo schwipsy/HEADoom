@@ -43,6 +43,7 @@
 #include "vulkan/renderer/vk_descriptorset.h"
 #include "vulkan/renderer/vk_postprocess.h"
 #include "vulkan/renderer/vk_raytrace.h"
+#include <chrono>
 #include "vulkan/renderer/vk_renderpass.h"
 #include "vulkan/renderer/vk_renderstate.h"
 #include "vulkan/shaders/vk_shader.h"
@@ -198,8 +199,21 @@ void VulkanRenderDevice::InitializeState()
 #endif
 }
 
+// HEADoom stutter probe: hc_hitchlog N prints every frame slower than N ms with what was created lazily in it
+// (Vulkan pipelines, textures, sounds). 0 = off. Test tool, costs nothing when off.
+double hc_probe[6];
+CVAR(Float, hc_hitchlog, 0.f, 0)
 void VulkanRenderDevice::Update()
 {
+	{
+		static auto last = std::chrono::steady_clock::now();
+		const auto now = std::chrono::steady_clock::now();
+		const double ms = std::chrono::duration<double, std::milli>(now - last).count();
+		last = now;
+		if (hc_hitchlog > 0 && ms > hc_hitchlog)
+			Printf("HITCH %.1f ms: pipelines %d (%.1f ms) textures %d (%.1f ms) sounds %d (%.1f ms)\n", ms, (int)hc_probe[1], hc_probe[0], (int)hc_probe[3], hc_probe[2], (int)hc_probe[5], hc_probe[4]);
+		for (double &v : hc_probe) v = 0;
+	}
 	twoD.Reset();
 	Flush3D.Reset();
 

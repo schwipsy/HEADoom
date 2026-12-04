@@ -288,6 +288,10 @@ void P_ThinkParticles (FLevelLocals *Level)
 {
 	int i = Level->ActiveParticles;
 	particle_t *particle = nullptr, *prev = nullptr;
+	// Bullet time: motion and fades scale smoothly, lifetime ticks down on a matching share of tics
+	const double fxs = Level->FXScale();
+	bool ttlstep = true;
+	if (fxs < 1.0) { Level->fxacc += fxs; if (Level->fxacc >= 1.0) Level->fxacc -= 1.0; else ttlstep = false; }
 	while (i != NO_PARTICLE)
 	{
 		particle = &Level->Particles[i];
@@ -303,7 +307,7 @@ void P_ThinkParticles (FLevelLocals *Level)
 			continue;
 		}
 
-		particle->alpha -= particle->fadestep;
+		particle->alpha -= particle->fadestep * fxs;
 		if (	(!!(particle->flags & SPF_FADE_IN_OUT) && particle->alpha >= 1.0)
 			 || (!!(particle->flags & SPF_FADE_IN_HOLD_OUT) && (particle->ttl * fabs(particle->fadeoutstep)) <= std::min(1.0f, fabs(particle->alpha)))
 		) { // [Jay] if SPF_FADE_IN_HOLD_OUT, hold until the fade out would line up with ttl
@@ -316,24 +320,24 @@ void P_ThinkParticles (FLevelLocals *Level)
 		if (particle->alpha > 1.0)
 			particle->alpha = 1.0;
 
-		particle->size += particle->sizestep;
-		if (particle->alpha <= 0 || --particle->ttl <= 0 || (particle->size <= 0))
+		particle->size += particle->sizestep * fxs;
+		if (particle->alpha <= 0 || (ttlstep && --particle->ttl <= 0) || (particle->size <= 0))
 		{ // The particle has expired, so free it
 			FreeParticle(Level, particle);
 			continue;
 		}
 
 		// Handle crossing a line portal
-		DVector2 newxy = Level->GetPortalOffsetPosition(particle->Pos.X, particle->Pos.Y, particle->Vel.X, particle->Vel.Y);
+		DVector2 newxy = Level->GetPortalOffsetPosition(particle->Pos.X, particle->Pos.Y, particle->Vel.X * fxs, particle->Vel.Y * fxs);
 		particle->Pos.X = newxy.X;
 		particle->Pos.Y = newxy.Y;
-		particle->Pos.Z += particle->Vel.Z;
-		particle->Vel += particle->Acc;
+		particle->Pos.Z += particle->Vel.Z * fxs;
+		particle->Vel += particle->Acc * fxs;
 
 		if(particle->flags & SPF_ROLL)
 		{
-			particle->Roll += particle->RollVel;
-			particle->RollVel += particle->RollAcc;
+			particle->Roll += particle->RollVel * fxs;
+			particle->RollVel += particle->RollAcc * fxs;
 		}
 
 		particle->subsector = Level->PointInRenderSubsector(particle->Pos);
@@ -1229,10 +1233,10 @@ void DVisualThinker::Tick()
 	Prev = PT.Pos;
 	PrevRoll = PT.Roll;
 	// Handle crossing a line portal
-	DVector2 newxy = Level->GetPortalOffsetPosition(PT.Pos.X, PT.Pos.Y, PT.Vel.X, PT.Vel.Y);
+	DVector2 newxy = Level->GetPortalOffsetPosition(PT.Pos.X, PT.Pos.Y, PT.Vel.X * Level->FXScale(), PT.Vel.Y * Level->FXScale());
 	PT.Pos.X = newxy.X;
 	PT.Pos.Y = newxy.Y;
-	PT.Pos.Z += PT.Vel.Z;
+	PT.Pos.Z += PT.Vel.Z * Level->FXScale();
 	subsector_t * ss = Level->PointInRenderSubsector(PT.Pos);
 
 	// Handle crossing a sector portal.

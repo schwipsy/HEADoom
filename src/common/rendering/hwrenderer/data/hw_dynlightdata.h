@@ -23,12 +23,16 @@
 struct FDynLightData
 {
 	TArray<float> arrays[3];
+	TArray<float> weights[3];	// one per light in arrays[i]: how strongly it reaches the surface (r_light_maxpersurface)
 
 	void Clear()
 	{
 		arrays[0].Clear();
 		arrays[1].Clear();
 		arrays[2].Clear();
+		weights[0].Clear();
+		weights[1].Clear();
+		weights[2].Clear();
 	}
 
 	void Combine(int *siz, int max)

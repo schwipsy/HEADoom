@@ -127,7 +127,7 @@ void ST_UnloadCrosshair()
 //
 //---------------------------------------------------------------------------
 
-void ST_DrawCrosshair(int phealth, double xpos, double ypos, double scale, DAngle angle)
+void ST_DrawCrosshair(int phealth, double xpos, double ypos, double scale, DAngle angle, double heightMult)
 {
 	FRenderStyle style {{ STYLEOP_Add, STYLEALPHA_Src, STYLEALPHA_InvSrc, STYLEF_RedIsAlpha | STYLEF_ColorIsFixed }};
 	uint32_t color;
@@ -140,7 +140,8 @@ void ST_DrawCrosshair(int phealth, double xpos, double ypos, double scale, DAngl
 		return;
 	}
 
-	int mult = max(twod->Height/720, 1); // 1080p: 1, 1440p: 2, 4K: 3
+	// heightMult > 0: smooth scale from the height of the view being drawn (1080 = 1), so each split view and every resolution looks alike
+	double mult = heightMult > 0 ? heightMult : max(twod->Height/720, 1); // otherwise stepped: 1080p: 1, 1440p: 2, 4K: 3
 
 	size = ((crosshairscale > 0.0f)? crosshairscale: 1.0) * mult;
 

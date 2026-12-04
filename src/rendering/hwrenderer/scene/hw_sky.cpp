@@ -106,12 +106,9 @@ void HWSkyInfo::init(HWDrawInfo *di, sector_t* sec, int skypos, int sky1, PalEnt
 			x_offset[0] = di->Level->hw_sky1pos;
 		}
 	}
-	if (di->Level->skyfog > 0)
-	{
-		fadecolor = FadeColor;
-		fadecolor.a = 0;
-	}
-	else fadecolor = 0;
+	// kept even without skyfog: hc_skyfade uses the sky sector's fade color (the fog layer still checks skyfog)
+	fadecolor = FadeColor;
+	fadecolor.a = 0;
 
 	texture[2] = TexMan.GetGameTexture(di->Level->skymisttexture, true);
 	x_offset[2] = di->Level->hw_skymistpos;

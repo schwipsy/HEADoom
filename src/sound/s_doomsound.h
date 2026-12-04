@@ -31,6 +31,7 @@ struct FLevelLocals;
 void S_Init();
 void S_InitData();
 void S_Start();
+void S_ClassifyReverb(FLevelLocals *level);
 void S_Shutdown();
 
 void S_UpdateSounds(AActor* listenactor, int tics);

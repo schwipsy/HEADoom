@@ -290,6 +290,12 @@ class Inventory : Actor
 		return false;
 	}
 
+	// Co-op: picking this up gives a copy to every player (keys always do in splitscreen).
+	bool SharesWithPlayers(Actor giver)
+	{
+		return multiplayer && !deathmatch && (ShouldShareItem(giver) || (bIsKeyItem && splitscreen_players >= 2));
+	}
+
 	// Splitscreen: copied to a player who joins a game in progress (see PlayerPawn.SplitCopyInventoryFrom).
 	// Weapons, ammo and armor are handled there; for anything else this decides. By default keys,
 	// inventory bar items and permanent (unclearable) items such as upgrades are copied.
@@ -735,7 +741,7 @@ class Inventory : Actor
 			toucher.HasReceived(self, cls);
 
 			// If the item can be shared, make sure every player gets a copy.
-			if (multiplayer && !deathmatch && (ShouldShareItem(toucher) || (bIsKeyItem && splitscreen_players >= 2)))
+			if (SharesWithPlayers(toucher))
 				ShareItemWithPlayers(toucher);
 		}
 		return res, toucher;
@@ -867,7 +873,8 @@ class Inventory : Actor
 			if (HasPickedUpLocally(toucher))
 				return;
 
-			localPickUp = CanPickUpLocally(toucher) && !ShouldStay() && !ShouldRespawn();
+			// Shared items (keys) already reach everyone, so the first pickup removes them.
+			localPickUp = CanPickUpLocally(toucher) && !ShouldStay() && !ShouldRespawn() && !SharesWithPlayers(toucher);
 		}
 
 		bool localview = toucher.CheckLocalView();
@@ -1134,7 +1141,7 @@ class Inventory : Actor
 	clearscope bool CanPickUpLocally(Actor other) const
 	{
 		return other && other.player
-				&& multiplayer && !deathmatch && sv_localitems
+				&& multiplayer && !deathmatch && (sv_localitems || splitscreen_players >= 2)
 				&& !bNeverLocal && (!bDropped || !sv_nolocaldrops);
 	}
 
@@ -1146,15 +1153,18 @@ class Inventory : Actor
 
 	void UpdateLocalPickupStatus()
 	{
-		DisableLocalRendering(consoleplayer, pickedUp[consoleplayer]);
+		for (int i; i < MAXPLAYERS; ++i)
+			DisableLocalRendering(i, pickedUp[i]);
 	}
 
 	// When items are dropped, clear their local pick ups.
 	void ClearLocalPickUps()
 	{
-		DisableLocalRendering(consoleplayer, false);
 		for (int i; i < MAXPLAYERS; ++i)
+		{
 			pickedUp[i] = false;
+			DisableLocalRendering(i, false);
+		}
 	}
 
 	// Client picked up this item. Mark it as invisible to that specific player and

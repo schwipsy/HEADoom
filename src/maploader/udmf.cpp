@@ -1349,30 +1349,37 @@ public:
 				continue;
 
 			case NAME_light:
+				sd->HCAuthoredLighting |= side_t::HC_BaseLight;
 				sd->SetLight(CheckInt(key));
 				continue;
 
 			case NAME_lightabsolute:
+				sd->HCAuthoredLighting |= side_t::HC_BaseLight;
 				Flag(sd->Flags, WALLF_ABSLIGHTING, key);
 				continue;
 
 			case NAME_light_top:
+				sd->HCAuthoredLighting |= side_t::HC_TierLight << side_t::top;
 				sd->SetLight(CheckInt(key), side_t::top);
 				continue;
 
 			case NAME_lightabsolute_top:
+				sd->HCAuthoredLighting |= side_t::HC_TierLight << side_t::top;
 				Flag(sd->Flags, WALLF_ABSLIGHTING_TOP, key);
 				continue;
 
 			case NAME_light_mid:
+				sd->HCAuthoredLighting |= side_t::HC_TierLight << side_t::mid;
 				sd->SetLight(CheckInt(key), side_t::mid);
 				continue;
 
 			case NAME_lightabsolute_mid:
+				sd->HCAuthoredLighting |= side_t::HC_TierLight << side_t::mid;
 				Flag(sd->Flags, WALLF_ABSLIGHTING_MID, key);
 				continue;
 
 			case NAME_light_bottom:
+				sd->HCAuthoredLighting |= side_t::HC_TierLight << side_t::bottom;
 				sd->SetLight(CheckInt(key), side_t::bottom);
 				continue;
 
@@ -1381,6 +1388,7 @@ public:
 				continue;
 
 			case NAME_lightabsolute_bottom:
+				sd->HCAuthoredLighting |= side_t::HC_TierLight << side_t::bottom;
 				Flag(sd->Flags, WALLF_ABSLIGHTING_BOTTOM, key);
 				continue;
 
@@ -1437,15 +1445,18 @@ public:
 				break;
 
 			case NAME_useowncolors_top:
+				sd->HCAuthoredLighting |= side_t::HC_OwnColors << side_t::top;
 				if (Flag(sd->textures[side_t::top].flags, side_t::part::UseOwnSpecialColors, key))
 					sd->Flags |= WALLF_EXTCOLOR;
 				break;
 
 			case NAME_uppercolor_top:
+				sd->HCAuthoredLighting |= side_t::HC_UpperColor << side_t::top;
 				sd->SetSpecialColor(side_t::top, 0, CheckInt(key));
 				break;
 
 			case NAME_lowercolor_top:
+				sd->HCAuthoredLighting |= side_t::HC_LowerColor << side_t::top;
 				sd->SetSpecialColor(side_t::top, 1, CheckInt(key));
 				break;
 
@@ -1462,16 +1473,19 @@ public:
 				break;
 
 			case NAME_useowncolors_mid:
+				sd->HCAuthoredLighting |= side_t::HC_OwnColors << side_t::mid;
 				if (Flag(sd->textures[side_t::mid].flags, side_t::part::UseOwnSpecialColors, key))
 					sd->Flags |= WALLF_EXTCOLOR;
 
 				break;
 
 			case NAME_uppercolor_mid:
+				sd->HCAuthoredLighting |= side_t::HC_UpperColor << side_t::mid;
 				sd->SetSpecialColor(side_t::mid, 0, CheckInt(key));
 				break;
 
 			case NAME_lowercolor_mid:
+				sd->HCAuthoredLighting |= side_t::HC_LowerColor << side_t::mid;
 				sd->SetSpecialColor(side_t::mid, 1, CheckInt(key));
 				break;
 
@@ -1488,15 +1502,18 @@ public:
 				break;
 
 			case NAME_useowncolors_bottom:
+				sd->HCAuthoredLighting |= side_t::HC_OwnColors << side_t::bottom;
 				if (Flag(sd->textures[side_t::bottom].flags, side_t::part::UseOwnSpecialColors, key))
 					sd->Flags |= WALLF_EXTCOLOR;
 				break;
 
 			case NAME_uppercolor_bottom:
+				sd->HCAuthoredLighting |= side_t::HC_UpperColor << side_t::bottom;
 				sd->SetSpecialColor(side_t::bottom, 0, CheckInt(key));
 				break;
 
 			case NAME_lowercolor_bottom:
+				sd->HCAuthoredLighting |= side_t::HC_LowerColor << side_t::bottom;
 				sd->SetSpecialColor(side_t::bottom, 1, CheckInt(key));
 				break;
 
@@ -1714,6 +1731,7 @@ public:
 				continue;
 
 			case NAME_Lightlevel:
+				sec->HCAuthoredLighting |= sector_t::HC_Brightness;
 				sec->lightlevel = sector_t::ClampLight(CheckInt(key));
 				continue;
 
@@ -1828,30 +1846,37 @@ public:
 					continue;
 
 				case NAME_Lightcolor:
+					sec->HCAuthoredLighting |= sector_t::HC_LightColor;
 					lightcolor = CheckInt(key);
 					continue;
 
 				case NAME_Fadecolor:
+					sec->HCAuthoredLighting |= sector_t::HC_Fade;
 					fadecolor = CheckInt(key);
 					continue;
 
 				case NAME_Color_Floor:
+					sec->HCAuthoredLighting |= 1 << sector_t::floor;
 					sec->SpecialColors[sector_t::floor] = CheckInt(key) | 0xff000000;
 					break;
 
 				case NAME_Color_Ceiling:
+					sec->HCAuthoredLighting |= 1 << sector_t::ceiling;
 					sec->SpecialColors[sector_t::ceiling] = CheckInt(key) | 0xff000000;
 					break;
 
 				case NAME_Color_Walltop:
+					sec->HCAuthoredLighting |= 1 << sector_t::walltop;
 					sec->SpecialColors[sector_t::walltop] = CheckInt(key) | 0xff000000;
 					break;
 
 				case NAME_Color_Wallbottom:
+					sec->HCAuthoredLighting |= 1 << sector_t::wallbottom;
 					sec->SpecialColors[sector_t::wallbottom] = CheckInt(key) | 0xff000000;
 					break;
 
 				case NAME_Color_Sprites:
+					sec->HCAuthoredLighting |= 1 << sector_t::sprites;
 					sec->SpecialColors[sector_t::sprites] = CheckInt(key) | 0xff000000;
 					break;
 
@@ -1884,10 +1909,12 @@ public:
 					break;
 
 				case NAME_Desaturation:
+					sec->HCAuthoredLighting |= sector_t::HC_Desaturation;
 					desaturation = int(255*CheckFloat(key) + FLT_EPSILON);	// FLT_EPSILON to avoid rounding errors with numbers slightly below a full integer.
 					continue;
 
 				case NAME_fogdensity:
+					sec->HCAuthoredLighting |= sector_t::HC_FogDensity;
 					fogdensity = CheckInt(key);
 					break;
 
@@ -2010,18 +2037,22 @@ public:
 					break;
 
 				case NAME_floorglowcolor:
+					sec->HCAuthoredLighting |= sector_t::HC_FloorGlowColor;
 					sec->SetGlowColor(sector_t::floor, CheckInt(key));
 					break;
 
 				case NAME_floorglowheight:
+					sec->HCAuthoredLighting |= sector_t::HC_FloorGlowHeight;
 					sec->SetGlowHeight(sector_t::floor, (float)CheckFloat(key));
 					break;
 
 				case NAME_ceilingglowcolor:
+					sec->HCAuthoredLighting |= sector_t::HC_CeilingGlowColor;
 					sec->SetGlowColor(sector_t::ceiling, CheckInt(key));
 					break;
 
 				case NAME_ceilingglowheight:
+					sec->HCAuthoredLighting |= sector_t::HC_CeilingGlowHeight;
 					sec->SetGlowHeight(sector_t::ceiling, (float)CheckFloat(key));
 					break;
 
@@ -2138,6 +2169,7 @@ public:
 				}
 
 				case NAME_colormap:
+					// The named colormap is a separate view blend from light and fade colors.
 					sec->selfmap = R_ColormapNumForName(CheckString(key));
 					break;
 

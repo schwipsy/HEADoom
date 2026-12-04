@@ -1346,9 +1346,16 @@ DEFINE_ACTION_FUNCTION(AActor, CheckLocalView)
 
 void AActor::DisableLocalRendering(const unsigned int pNum, const bool disable)
 {
-	if (pNum == static_cast<unsigned>(consoleplayer))
-		NoLocalRender = disable;
+	// Every player's bit is kept so each splitscreen view can hide what its own player took.
+	if (pNum < MAXPLAYERS)
+	{
+		const uint64_t bit = uint64_t(1) << pNum;
+		NoLocalRender = disable ? (NoLocalRender | bit) : (NoLocalRender & ~bit);
+	}
 }
+
+// Player whose view is being drawn (splitscreen sets it per view); -1 = consoleplayer.
+int LocalRenderPlayer = -1;
 
 static void DisableLocalRendering(AActor* const self, const unsigned int pNum, const int disable)
 {
@@ -1367,7 +1374,8 @@ DEFINE_ACTION_FUNCTION_NATIVE(AActor, DisableLocalRendering, DisableLocalRenderi
 
 bool AActor::ShouldRenderLocally() const
 {
-	return !NoLocalRender;
+	const int p = LocalRenderPlayer >= 0 ? LocalRenderPlayer : consoleplayer;
+	return !(NoLocalRender & (uint64_t(1) << p));
 }
 
 static int ShouldRenderLocally(const AActor* const self)

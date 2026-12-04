@@ -46,6 +46,8 @@
 CVAR(Bool, gl_multithread, true, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 
 EXTERN_CVAR(Float, r_actorspriteshadowdist)
+bool HC_ShadowCulled(const DVector3 &d, DAngle yaw);	// hw_sprites.cpp
+void HC_ShadowSetup(FLevelLocals *Level);
 EXTERN_CVAR(Bool, r_radarclipper)
 EXTERN_CVAR(Bool, r_dithertransparency)
 
@@ -57,6 +59,9 @@ CVAR(Bool, gl_autolod, true, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 CVAR(Float, gl_autolod_factor, 25.f, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 CVAR(Float, gl_autolod_min, 600.f, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 CVAR(Float, gl_autolod_max, 3000.f, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+// Things are hidden only past this multiple of their cull distance (1 = exactly the distance). Seen through a portal the
+// distance is measured to the displaced thing and gets another 50%, so portal views never lose things they should show.
+CVAR(Float, gl_lod_lenience, 1.25f, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 
 // Skip things whose whole outline is already covered by solid walls nearer to the view.
 CVAR(Bool, gl_occlude_things, true, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
@@ -78,10 +83,10 @@ ADD_STAT(thingcull)
 //
 //==========================================================================
 
-static int GetModelReach(AActor *thing, double &reachXY, double &reachFull)
+static int GetModelReach(AActor *thing, double &reachXY, double &reachFull, FSpriteModelFrame *smf = nullptr)
 {
 	if (thing->picnum.isValid()) return 0;
-	FSpriteModelFrame *smf = FindModelFrame(thing, thing->sprite, thing->frame, !!(thing->flags & MF_DROPPED));
+	if (!smf) smf = FindModelFrame(thing, thing->sprite, thing->frame, !!(thing->flags & MF_DROPPED));
 	if (smf == nullptr) return 0;
 	if (smf->isVoxel) return -1;
 
@@ -128,6 +133,15 @@ static int GetModelReach(AActor *thing, double &reachXY, double &reachFull)
 	return 1;
 }
 
+EXTERN_CVAR(Float, hc_shadow_maxsize)
+
+bool HW_ModelShadowTooLarge(AActor *thing, FSpriteModelFrame *frame)
+{
+	double reachXY, reachFull;
+	return hc_shadow_maxsize > 0 && GetModelReach(thing, reachXY, reachFull, frame) > 0
+		&& max(2 * reachXY, reachFull) > hc_shadow_maxsize;
+}
+
 //==========================================================================
 //
 // Horizontal reach of a sprite from the thing's origin and its drawn height.
@@ -167,32 +181,54 @@ static bool GetSpriteReach(AActor *thing, double &reachXY, double &height)
 //
 //==========================================================================
 
-static bool IsLodCulled(AActor *thing, const DVector3 &viewpos)
+static bool IsLodCulled(AActor *thing, const DVector3 &viewpos, const DVector2 &disp = DVector2(0, 0), bool inPortal = false)
 {
 	double check;
+	double lenience = max<double>(1., gl_lod_lenience) * (inPortal || disp.LengthSquared() > 0 ? 1.5 : 1.);
+	const DVector3 thingpos = thing->Pos() + DVector3(disp, 0);
+	// HEADoom fake-light glows fade out by distance themselves (hw_GlowDistanceFade); the size LOD cut them off at once
+	static const FName NAME_HC_FakeLight("HC_FakeLight");
+	if (thing->GetClass()->TypeName == NAME_HC_FakeLight) return false;
 	if (!(thing->flags9 & MF9_CUSTOMLOD))
 	{
 		if (!gl_autolod || (thing->flags9 & MF9_IGNORECULLING) || thing->player != nullptr || (thing->flags3 & MF3_ISMONSTER) || (thing->flags & MF_MISSILE)) return false;
 
-		const double dist = (thing->Pos() - viewpos).LengthSquared();
-		const double minDist = gl_autolod_min;
+		const double dist = (thingpos - viewpos).LengthSquared();
+		const double minDist = gl_autolod_min * lenience;
 		if (dist < minDist * minDist) return false;
 
 		double size = max(thing->radius * 2, thing->Height);
 		double reachXY, reachFull;
 		if (GetModelReach(thing, reachXY, reachFull) > 0) size = max(size, reachFull * 2);
-		check = clamp<double>(gl_autolod_factor * size, minDist, max<double>(minDist, gl_autolod_max));
+		check = clamp<double>(gl_autolod_factor * size, minDist, max<double>(minDist, gl_autolod_max)) * lenience;
 		if (dist < check * check) return false;
 	}
 	else
 	{
 		FIntCVar *cvar = thing->GetInfo()->distancecheck;
 		if (cvar == nullptr || *cvar < 0) return false;
-		check = (double)**cvar;
-		if ((thing->Pos() - viewpos).LengthSquared() < check * check) return false;
+		check = (double)**cvar * lenience;
+		if (thing->flags3 & MF3_ISMONSTER) check *= 2;	// enemies are the last to disappear
+		if ((thingpos - viewpos).LengthSquared() < check * check) return false;
 	}
 	thingsLodCulled++;
 	return true;
+}
+
+// The distance beyond which IsLodCulled hides the thing (0 = never hidden). The game uses it to put far props to sleep.
+double HW_LodDistance(AActor *thing)
+{
+	if (!(thing->flags9 & MF9_CUSTOMLOD))
+	{
+		if (!gl_autolod || (thing->flags9 & MF9_IGNORECULLING) || thing->player != nullptr || (thing->flags3 & MF3_ISMONSTER) || (thing->flags & MF_MISSILE)) return 0;
+		double size = max(thing->radius * 2, thing->Height);
+		double reachXY, reachFull;
+		if (GetModelReach(thing, reachXY, reachFull) > 0) size = max(size, reachFull * 2);
+		const double minDist = gl_autolod_min;
+		return clamp<double>(gl_autolod_factor * size, minDist, max<double>(minDist, gl_autolod_max));
+	}
+	FIntCVar *cvar = thing->GetInfo()->distancecheck;
+	return (cvar == nullptr || *cvar < 0) ? 0 : (double)**cvar;
 }
 
 // Distance culling, ported from LZDoom. 0 disables it.
@@ -768,7 +804,7 @@ void HWDrawInfo::RenderThings(subsector_t * sub, sector_t * sector)
 
 		if(Viewpoint.bDoOob && thing->Sector->isSecret() && thing->Sector->wasSecret() && !r_radarclipper) continue; // This covers things that are touching non-secret sectors
 		if (thing->occludedcount == validcount) continue;	// MarkOccludedThings found it hidden
-		if (IsLodCulled(thing, vp.Pos)) continue;
+		if (IsLodCulled(thing, vp.Pos, DVector2(0, 0), mClipPortal != nullptr)) continue;
 		// If this thing is in a map section that's not in view it can't possibly be visible
 		if (CurrentMapSections[thing->subsector->mapsection])
 		{
@@ -777,9 +813,7 @@ void HWDrawInfo::RenderThings(subsector_t * sub, sector_t * sector)
 			// [Nash] draw sprite shadow
 			if (R_ShouldDrawSpriteShadow(thing))
 			{
-				double dist = (thing->Pos() - vp.Pos).LengthSquared();
-				double check = r_actorspriteshadowdist;
-				if (dist <= check * check)
+				if (!HC_ShadowCulled(thing->Pos() - vp.Pos, vp.Angles.Yaw))	// HEADoom: distance and behind-view cull
 				{
 					sprite.Process(this, thing, sector, in_area, false, true);
 				}
@@ -792,16 +826,14 @@ void HWDrawInfo::RenderThings(subsector_t * sub, sector_t * sector)
 	for (msecnode_t *node = sec->sectorportal_thinglist; node; node = node->m_snext)
 	{
 		AActor *thing = node->m_thing;
-		if (IsLodCulled(thing, vp.Pos)) continue;
+		if (IsLodCulled(thing, vp.Pos, Level->Displacements.getOffset(thing->Sector->PortalGroup, sector->PortalGroup), true)) continue;
 
 		HWSprite sprite;
 
 		// [Nash] draw sprite shadow
 		if (R_ShouldDrawSpriteShadow(thing))
 		{
-			double dist = (thing->Pos() - vp.Pos).LengthSquared();
-			double check = r_actorspriteshadowdist;
-			if (dist <= check * check)
+			if (!HC_ShadowCulled(thing->Pos() - vp.Pos, vp.Angles.Yaw))	// HEADoom: distance and behind-view cull
 			{
 				sprite.Process(this, thing, sector, in_area, true, true);
 			}
@@ -843,6 +875,22 @@ void HWDrawInfo::RenderParticles(subsector_t *sub, sector_t *front)
 }
 
 
+// A thing mounted on a wall (wall lights, signs) sits in the plane of the very wall that the clipper already holds, so
+// the clipper would call it hidden. True if the thing is that close to one of its sector's lines.
+static bool IsNearOwnWall(AActor *thing, double margin)
+{
+	const DVector2 p = thing->Pos().XY();
+	for (auto line : thing->Sector->Lines)
+	{
+		const DVector2 a = line->v1->fPos();
+		const DVector2 d = line->v2->fPos() - a;
+		const double len2 = d.LengthSquared();
+		const double t = len2 > 0. ? clamp(((p - a) | d) / len2, 0., 1.) : 0.;
+		if ((a + d * t - p).LengthSquared() < margin * margin) return true;
+	}
+	return false;
+}
+
 //==========================================================================
 //
 // Marks the things touching this sector whose outline is fully covered by
@@ -866,6 +914,9 @@ void HWDrawInfo::MarkOccludedThings(sector_t *sector)
 		thing->occlusioncheckcount = validcount;
 		if (thing->Sector->PortalGroup != sector->PortalGroup) continue;
 		if (thing->flags9 & MF9_IGNORECULLING) continue;
+		// The clipper is flat: a ledge or railing covers things below or above it in angle only. Looking down from a
+		// balcony, a thing on the floor under it was wrongly hidden by a small step. Only judge things near eye level.
+		if (thing->Z() < Viewpoint.Pos.Z - 100 || thing->Z() > Viewpoint.Pos.Z + 40) continue;
 
 		double reach, extra;
 		const int model = GetModelReach(thing, reach, extra);
@@ -887,7 +938,7 @@ void HWDrawInfo::MarkOccludedThings(sector_t *sector)
 		const DVector2 side(-dir.Y * k, dir.X * k);
 		const angle_t right = clipper.PointToPseudoAngle(center.X - side.X, center.Y - side.Y);
 		const angle_t left = clipper.PointToPseudoAngle(center.X + side.X, center.Y + side.Y);
-		if (!clipper.SafeCheckRange(right, left))
+		if (!clipper.SafeCheckRange(right, left) && !IsNearOwnWall(thing, thing->radius + 20))
 		{
 			thing->occludedcount = validcount;
 			thingsOccluded++;
@@ -1245,6 +1296,7 @@ void HWDrawInfo::RenderOrthoNoFog()
 void HWDrawInfo::RenderBSP(void *node, bool drawpsprites)
 {
 	ClearDitherTargets();
+	HC_ShadowSetup(Level);	// HEADoom: shadow cvars once per frame (hw_sprites.cpp)
 	Bsp.Clock();
 
 	// Give the DrawInfo the viewpoint in fixed point because that's what the nodes are.

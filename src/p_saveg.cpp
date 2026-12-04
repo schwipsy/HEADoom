@@ -150,6 +150,11 @@ FSerializer &Serialize(FSerializer &arc, const char *key, side_t &side, side_t *
 {
 	if (arc.BeginObject(key))
 	{
+		auto decals = side.AttachedDecals;
+		if (arc.isWriting())
+		{
+			while (decals && decals->IsClientSide()) decals = decals->WallNext;
+		}
 		arc.Array("textures", side.textures, def->textures, 3, true)
 			("light", side.Light, def->Light)
 			("flags", side.Flags, def->Flags)
@@ -157,8 +162,9 @@ FSerializer &Serialize(FSerializer &arc, const char *key, side_t &side, side_t *
 			//("leftside", side.LeftSide)
 			//("rightside", side.RightSide)
 			//("index", side.Index)
-			("attacheddecals", side.AttachedDecals)
+			("attacheddecals", decals)
 			.EndObject();
+		if (arc.isReading()) side.AttachedDecals = decals;
 	}
 	return arc;
 }
@@ -799,7 +805,12 @@ void FLevelLocals::ReadMultiplePlayers(FSerializer &arc, int numPlayers, bool fr
 	for (auto& p : tempPlayers)
 	{
 		if (!p.bUsed)
+		{
+			// A saved bot or splitscreen player's thinker would otherwise keep driving the empty slot.
+			if (p.Info.Bot != nullptr)
+				p.Info.Bot->Destroy();
 			p.Info.mo->Destroy();
+		}
 	}
 }
 
@@ -1006,6 +1017,22 @@ void FLevelLocals::Serialize(FSerializer &arc, bool hubload)
 	arc("sidedefs", sides, loadsides);
 	arc("sectors", sectors, loadsectors);
 	arc("zones", Zones);
+	TArray<uint8_t> authoredZones;
+	if (arc.isWriting())
+	{
+		for (const auto &zone : Zones)
+			authoredZones.Push(zone.Authored);
+	}
+	arc("authoredReverbZones", authoredZones);
+	if (arc.isReading())
+	{
+		for (unsigned i = 0; i < Zones.Size(); ++i)
+		{
+			// Older saves only recorded the active preset.
+			Zones[i].Authored = Zones[i].Authored ||
+				(i < authoredZones.Size() ? authoredZones[i] != 0 : Zones[i].Environment != DefaultEnvironments[0]);
+		}
+	}
 	arc("lineportals", linePortals);
 	arc("sectorportals", sectorPortals);
 	if (arc.isReading())
@@ -1044,8 +1071,8 @@ void FLevelLocals::Serialize(FSerializer &arc, bool hubload)
 			}
 		}
 		localEventManager->SetOwnerForHandlers();	// This cannot be automated.
-		RecreateAllAttachedLights();
 		InitPortalGroups(this);
+		RecreateAllAttachedLights();	// after the portal groups: light linking measures through them, or lights near portals are lost on load
 
 		auto it = GetThinkerIterator<DImpactDecal>(NAME_None, STAT_AUTODECAL);
 		ImpactDecalCount = 0;

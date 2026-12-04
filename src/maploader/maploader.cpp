@@ -386,6 +386,7 @@ void MapLoader::FloodZones ()
 	for (i = 0; i < z; ++i)
 	{
 		Level->Zones[i].Environment = reverb;
+		Level->Zones[i].Authored = Level->DefaultEnvironment != 0;
 	}
 }
 
@@ -2924,6 +2925,8 @@ void MapLoader::CalcIndices()
 //
 //==========================================================================
 
+void HC_BakeSectorLighting(FLevelLocals *Level, const TArray<int> &lineMap);
+
 void MapLoader::LoadLevel(MapData *map, const char *lumpname, int position)
 {
 	const int *oldvertextable  = nullptr;
@@ -3165,6 +3168,12 @@ void MapLoader::LoadLevel(MapData *map, const char *lumpname, int position)
 	LoadReject(map, false);
 	GroupLines(false);
 	FloodZones();
+	for (const auto &line : Level->lines)
+	{
+		if (!(line.flags & ML_ZONEBOUNDARY)) continue;
+		if (line.frontsector) Level->Zones[line.frontsector->ZoneNumber].Authored = true;
+		if (line.backsector) Level->Zones[line.backsector->ZoneNumber].Authored = true;
+	}
 	SetRenderSector();
 	FixMinisegReferences();
 	FixHoles();
@@ -3249,6 +3258,7 @@ void MapLoader::LoadLevel(MapData *map, const char *lumpname, int position)
 
 	Level->aabbTree = new DoomLevelAABBTree(Level);
 	Level->levelMesh = new DoomLevelMesh(*Level);
+	if (map->isText) HC_BakeSectorLighting(Level, linemap);
 
 	// [DVR] Populate subsector->bbox for alternative space culling in orthographic projection with no fog of war
 	subsector_t* sub = &Level->subsectors[0];

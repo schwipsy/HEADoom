@@ -45,8 +45,21 @@ void DBot::Think ()
 {
 	usercmd_t *cmd = &player->cmd;
 
+	// Splitscreen players are real players: like G_Ticker does for network clients, keep last
+	// tic's buttons (weapons check "still held" through them; reborn sets them all held).
+	if (SplitOwner >= 0 || LocalPad >= 0)
+		player->oldbuttons = cmd->buttons;
+
 	memset (cmd, 0, sizeof(*cmd));
 
+	if (SplitOwner >= 0)
+	{
+		// Online splitscreen player: its owner's PC sent this tic's input (DEM_SPLITCMD).
+		*cmd = NetCmd;
+		player->MinPitch = players[SplitOwner].MinPitch;
+		player->MaxPitch = players[SplitOwner].MaxPitch;
+		return;
+	}
 	if (LocalPad >= 0)
 	{
 		// Local splitscreen player: input comes from its own controller, not the bot AI.

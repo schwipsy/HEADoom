@@ -33,6 +33,14 @@
 #include "d_main.h"
 
 EXTERN_CVAR(Bool, gl_precache)
+EXTERN_CVAR(Bool, hc_autonormal_flats)
+
+static int WorldUploadFlags(int hits)
+{
+	const bool autoNormal = (hits & FTextureManager::HIT_Wall) ||
+		(hc_autonormal_flats && (hits & FTextureManager::HIT_Flat));
+	return CTF_MapScale | (autoNormal ? CTF_AutoNormal : 0);
+}
 
 //==========================================================================
 //
@@ -44,7 +52,7 @@ static void PrecacheTexture(FGameTexture *tex, int cache)
 {
 	if (cache & (FTextureManager::HIT_Wall | FTextureManager::HIT_Flat | FTextureManager::HIT_Sky))
 	{
-		int scaleflags = 0;
+		int scaleflags = WorldUploadFlags(cache);
 		if (shouldUpscale(tex, UF_Texture)) scaleflags |= CTF_Upscale;
 
 		FMaterial * gltex = FMaterial::ValidateTexture(tex, scaleflags);
@@ -72,7 +80,7 @@ static void PrecacheList(FMaterial *gltex, SpriteHits& translations)
 
 static void PrecacheSprite(FGameTexture *tex, SpriteHits &hits)
 {
-	int scaleflags = CTF_Expand;
+	int scaleflags = CTF_Expand | CTF_ActorScale;
 	if (shouldUpscale(tex, UF_Sprite)) scaleflags |= CTF_Upscale;
 
 	FMaterial * gltex = FMaterial::ValidateTexture(tex, scaleflags);
@@ -215,7 +223,7 @@ void hw_PrecacheTexture(uint8_t *texhitlist, TMap<PClassActor*, bool> &actorhitl
 		{
 			if (texhitlist[i] & (FTextureManager::HIT_Wall | FTextureManager::HIT_Flat | FTextureManager::HIT_Sky))
 			{
-				int scaleflags = 0;
+				int scaleflags = WorldUploadFlags(texhitlist[i]);
 				if (shouldUpscale(tex, UF_Texture)) scaleflags |= CTF_Upscale;
 
 				FMaterial* mat = FMaterial::ValidateTexture(tex, scaleflags, true);
@@ -229,10 +237,10 @@ void hw_PrecacheTexture(uint8_t *texhitlist, TMap<PClassActor*, bool> &actorhitl
 			}
 			if (spritehitlist[i] != nullptr && (*spritehitlist[i]).CountUsed() > 0)
 			{
-				int scaleflags = CTF_Expand;
+				int scaleflags = CTF_Expand | CTF_ActorScale;
 				if (shouldUpscale(tex, UF_Sprite)) scaleflags |= CTF_Upscale;
 
-				FMaterial *mat = FMaterial::ValidateTexture(tex, true, true);
+				FMaterial *mat = FMaterial::ValidateTexture(tex, scaleflags, true);
 				if (mat != nullptr)
 				{
 					SpriteHits::Iterator it(*spritehitlist[i]);

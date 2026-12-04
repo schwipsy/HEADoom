@@ -227,6 +227,7 @@ class Thinker : Object native play
 		STAT_CORPSEPOINTER,						// An entry in Hexen's corpse queue
 		STAT_TRAVELLING,						// An actor temporarily travelling to a new map
 		STAT_STATIC,
+		STAT_DORMANT,							// Sleeping actors: not ticked (woken by damage or the scripts)
 
 		// Thinkers that do think
 		STAT_FIRST_THINKING=32,
@@ -638,6 +639,8 @@ struct LevelLocals native
 	native String GetChecksum() const;
 
 	native void ChangeSky(TextureID sky1, TextureID sky2 );
+	native void SetFXScale(double s);
+	native double FXScale();
 	native void ChangeSkyMist(TextureID skymist, bool usemist = true, float skymistyscale = 1.0);
 	native void SetSkyFog(int fogdensity);
 	native void SetThickFog(float distance, float multiplier);

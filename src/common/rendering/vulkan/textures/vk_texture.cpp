@@ -164,13 +164,13 @@ void VkTextureManager::CreateShadowmap()
 {
 	Shadowmap.Image = ImageBuilder()
 		.Size(gl_shadowmap_quality, 1024)
-		.Format(VK_FORMAT_R32_SFLOAT)
+		.Format(VK_FORMAT_R32G32B32A32_SFLOAT)
 		.Usage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
 		.DebugName("VkRenderBuffers.Shadowmap")
 		.Create(fb->device.get());
 
 	Shadowmap.View = ImageViewBuilder()
-		.Image(Shadowmap.Image.get(), VK_FORMAT_R32_SFLOAT)
+		.Image(Shadowmap.Image.get(), VK_FORMAT_R32G32B32A32_SFLOAT)
 		.DebugName("VkRenderBuffers.ShadowmapView")
 		.Create(fb->device.get());
 

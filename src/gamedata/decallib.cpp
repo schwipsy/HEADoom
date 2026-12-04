@@ -38,6 +38,12 @@
 #include "a_decalfx.h"
 #include "texturemanager.h"
 
+bool IsWallHoleOverlay(const FGameTexture *texture)
+{
+	const char *name = texture ? texture->GetName().GetChars() : "";
+	return !strnicmp(name, "WCHNK", 5) || !strnicmp(name, "HCBLAST", 7);
+}
+
 FDecalLib DecalLibrary;
 
 static double ReadScale (FScanner &sc);

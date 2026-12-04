@@ -3044,6 +3044,9 @@ struct PlayerInfo native play	// self is what internally is known as player_t
 
 	// True while this player plays with a controller (local input state; see g_splitscreen.cpp).
 	native clearscope bool UsingGamepad() const;
+	// Input prompts: image path of the controller button bound to cmd ("" on keyboard/mouse or unbound), and the keyboard/mouse key name ("" if unbound).
+	native clearscope String PromptImage(String cmd) const;
+	native clearscope String PromptKeyName(String cmd) const;
 
 	clearscope bool IsTotallyFrozen() const
 	{

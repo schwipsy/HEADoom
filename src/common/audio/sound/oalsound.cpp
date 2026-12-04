@@ -1772,19 +1772,23 @@ void OpenALSoundRenderer::UpdateListener(SoundListener *listener)
 		if(!env)
 			env = DefaultEnvironments[0];
 	}
-	if(env != PrevEnvironment || env->Modified)
+	const float gain = ForcedEnvironment ? 1.f : listener->ReverbGain;
+	const bool inWater = listener->underwater || env->SoftwareWater;
+	if(env != PrevEnvironment || gain != PrevReverbGain || env->Modified)
 	{
 		PrevEnvironment = env;
-		DPrintf(DMSG_NOTIFY, "Reverb Environment %s\n", env->Name);
+		PrevReverbGain = gain;
+		if (!env->Transient)
+			DPrintf(DMSG_NOTIFY, "Reverb Environment %s\n", env->Name);
 
-		if(EnvSlot != 0)
-			LoadReverb(env);
+		if(EnvSlot != 0 && !(inWater && *snd_waterreverb))
+			LoadReverb(env, gain);
 
 		const_cast<ReverbContainer*>(env)->Modified = false;
 	}
 
 	// NOTE: Moving into and out of water will undo pitch variations on sounds.
-	if(listener->underwater || env->SoftwareWater)
+	if(inWater)
 	{
 		if(!WasInWater)
 		{
@@ -1833,7 +1837,7 @@ void OpenALSoundRenderer::UpdateListener(SoundListener *listener)
 
 		if(EnvSlot != 0)
 		{
-			LoadReverb(env);
+			LoadReverb(env, gain);
 
 			alFilterf(EnvFilters[0], AL_LOWPASS_GAIN, 1.f);
 			alFilterf(EnvFilters[0], AL_LOWPASS_GAINHF, 1.f);
@@ -2029,16 +2033,18 @@ void OpenALSoundRenderer::PurgeStoppedSources()
 	getALError();
 }
 
-void OpenALSoundRenderer::LoadReverb(const ReverbContainer *env)
+void OpenALSoundRenderer::LoadReverb(const ReverbContainer *env, float gain)
 {
-	ALuint *envReverb = EnvEffects.CheckKey(env->ID);
-	bool doLoad = (env->Modified || !envReverb);
+	// Share one effect for scaled presets and keep the authored effects cached.
+	const uint32_t key = env->Transient ? 0x10001 : gain == 1.f ? env->ID : 0x10000;
+	ALuint *envReverb = EnvEffects.CheckKey(key);
+	bool doLoad = (gain != 1.f || env->Modified || !envReverb);
 
 	if(!envReverb)
 	{
 		bool ok = false;
 
-		envReverb = &EnvEffects.Insert(env->ID, 0);
+		envReverb = &EnvEffects.Insert(key, 0);
 		alGenEffects(1, envReverb);
 		if(getALError() == AL_NO_ERROR)
 		{
@@ -2085,7 +2091,7 @@ void OpenALSoundRenderer::LoadReverb(const ReverbContainer *env)
 #define SETPARAM(e,t,v) alEffectf((e), AL_EAXREVERB_##t, clamp((v), AL_EAXREVERB_MIN_##t, AL_EAXREVERB_MAX_##t))
 			SETPARAM(*envReverb, DIFFUSION, props.EnvDiffusion);
 			SETPARAM(*envReverb, DENSITY, powf(props.EnvSize, 3.0f) * 0.0625f);
-			SETPARAM(*envReverb, GAIN, mB2Gain(props.Room));
+			SETPARAM(*envReverb, GAIN, gain * mB2Gain(props.Room));
 			SETPARAM(*envReverb, GAINHF, mB2Gain(props.RoomHF));
 			SETPARAM(*envReverb, GAINLF, mB2Gain(props.RoomLF));
 			SETPARAM(*envReverb, DECAY_TIME, props.DecayTime);
@@ -2114,7 +2120,7 @@ void OpenALSoundRenderer::LoadReverb(const ReverbContainer *env)
 #define SETPARAM(e,t,v) alEffectf((e), AL_REVERB_##t, clamp((v), AL_REVERB_MIN_##t, AL_REVERB_MAX_##t))
 			SETPARAM(*envReverb, DIFFUSION, props.EnvDiffusion);
 			SETPARAM(*envReverb, DENSITY, powf(props.EnvSize, 3.0f) * 0.0625f);
-			SETPARAM(*envReverb, GAIN, mB2Gain(props.Room));
+			SETPARAM(*envReverb, GAIN, gain * mB2Gain(props.Room));
 			SETPARAM(*envReverb, GAINHF, mB2Gain(props.RoomHF));
 			SETPARAM(*envReverb, DECAY_TIME, props.DecayTime);
 			SETPARAM(*envReverb, DECAY_HFRATIO, props.DecayHFRatio);

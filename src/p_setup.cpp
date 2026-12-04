@@ -29,6 +29,7 @@
 #include "g_game.h"
 #include "filesystem.h"
 #include "p_local.h"
+#include "s_doomsound.h"
 #include "p_effect.h"
 #include "p_terrain.h"
 #include "nodebuild.h"
@@ -341,6 +342,7 @@ void FLevelLocals::ClearLevelData(bool fullgc)
 	segs.Clear();
 	extsectors.Clear();
 	sectors.Clear();
+	AutoSectorLights.Clear();
 	linebuffer.Clear();
 	subsectorbuffer.Clear();
 	lines.Clear();
@@ -483,6 +485,7 @@ void P_SetupLevel(FLevelLocals *Level, int position, bool newGame)
 
 	MapLoader loader(Level);
 	loader.LoadLevel(map, Level->MapName.GetChars(), position);
+	S_ClassifyReverb(Level);
 	delete map;
 
 	// if deathmatch, randomly spawn the active players

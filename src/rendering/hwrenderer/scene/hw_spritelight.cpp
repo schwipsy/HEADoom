@@ -15,6 +15,7 @@
 **
 */
 
+#include <algorithm>
 #include "c_dispatch.h"
 #include "a_dynlight.h"
 #include "p_local.h"
@@ -97,8 +98,35 @@ LightProbe* FindLightProbe(FLevelLocals* level, float x, float y, float z)
 //
 //==========================================================================
 
+// r_light_maxpersprite: an actor is lit by only its N strongest lights (the shadow-map test is the expensive part). 0 = no limit.
+CVAR(Int, r_light_maxpersprite, 3, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+CVAR(Bool, hc_fxlightcache, true, 0)	// effects that did not move keep their sprite light 3-6 frames (GetDynSpriteLight below)
+
+// HEADoom: the shadow-map ray test per sprite and light is the costly part of sprite lighting, and moving effects
+// (sparks, casings, blood) miss hc_fxlightcache. Reuse a test result for the same light and 32-unit cell for a few
+// frames while the light stays put. Thread-local, fixed size, no allocation.
+CVAR(Bool, hc_shadowtestcache, true, 0)
+static bool HC_ShadowTestCached(FDynamicLight *light, float x, float y, float z)
+{
+	if (!hc_shadowtestcache) return screen->mShadowMap.ShadowTest(light->Pos, { x, y, z });
+	struct Entry { const FDynamicLight *l; int cx, cy, cz; DVector3 lpos; uint64_t frame; bool lit; };
+	static thread_local Entry cache[8192];
+	static thread_local uint64_t frame, lastft;
+	if (screen->FrameTime != lastft) { lastft = screen->FrameTime; frame++; }
+	const int cx = int(floorf(x / 32.f)), cy = int(floorf(y / 32.f)), cz = int(floorf(z / 32.f));
+	const uintptr_t h = (uintptr_t(light) >> 4) * 2654435761u ^ uintptr_t(cx * 73856093) ^ uintptr_t(cy * 19349663) ^ uintptr_t(cz * 83492791);
+	Entry &e = cache[(h ^ (h >> 13)) & 8191];
+	if (e.l == light && e.cx == cx && e.cy == cy && e.cz == cz && e.lpos == light->Pos && frame - e.frame < 4 + (h & 3)) return e.lit;
+	const bool lit = screen->mShadowMap.ShadowTest(light->Pos, { x, y, z });
+	e = { light, cx, cy, cz, light->Pos, frame, lit };
+	return lit;
+}
+
 void HWDrawInfo::GetDynSpriteLight(AActor *self, float x, float y, float z, FSection *sec, int portalgroup, float *out)
 {
+	struct Cand { FDynamicLight *light; float frac; };
+	static thread_local TArray<Cand> cands;
+	cands.Clear();
 	FDynamicLight *light;
 	float frac, lr, lg, lb;
 	float radius;
@@ -124,10 +152,11 @@ void HWDrawInfo::GetDynSpriteLight(AActor *self, float x, float y, float z, FSec
 			if (!node) continue;
 
 			light=node->lightsource;
+			if (!light->pArgs || !light->pLightFlags) continue;
 			if (light->ShouldLightActor(self))
 			{
 				const float distfade = hw_LightDistanceFade(light, Viewpoint.Pos, portalgroup);
-				if (distfade <= 0.f) continue;
+				if (distfade <= 0.f || hw_LightOccluded(light, Viewpoint.Pos)) continue;
 
 				float dist;
 				FVector3 L;
@@ -150,7 +179,7 @@ void HWDrawInfo::GetDynSpriteLight(AActor *self, float x, float y, float z, FSec
 				}
 
 				dist = (float)L.LengthSquared();
-				radius = light->GetRadius();
+				radius = light->GetRadius() * hw_LightRadiusScale(light, Viewpoint.Pos, portalgroup);
 
 				if (dist < radius * radius)
 				{
@@ -158,7 +187,7 @@ void HWDrawInfo::GetDynSpriteLight(AActor *self, float x, float y, float z, FSec
 
 					frac = (1.0f - (dist / radius)) * distfade;
 
-					if (light->IsSpot())
+					if (light->IsSpot() && light->pSpotInnerAngle && light->pSpotOuterAngle)
 					{
 						L *= -1.0f / dist;
 						DAngle negPitch = -light->Pitch;
@@ -171,54 +200,92 @@ void HWDrawInfo::GetDynSpriteLight(AActor *self, float x, float y, float z, FSec
 						frac *= (float)smoothstep(light->pSpotOuterAngle->Cos(), light->pSpotInnerAngle->Cos(), cosDir);
 					}
 
-					const bool shadowed = light->shadowmapped && !hw_LightShadowCulled(light, Viewpoint.Pos, portalgroup);
-					if (frac > 0 && (!shadowed || (light->GetRadius() > 0 && screen->mShadowMap.ShadowTest(light->Pos, { x, y, z }))))
-					{
-						lr = light->GetRed() / 255.0f;
-						lg = light->GetGreen() / 255.0f;
-						lb = light->GetBlue() / 255.0f;
-
-						if (light->target && (light->target->renderflags2 & RF2_LIGHTMULTALPHA))
-						{
-							float alpha = (float)light->target->Alpha;
-							lr *= alpha;
-							lg *= alpha;
-							lb *= alpha;
-						}
-
-						// Get GLDEFS intensity
-						lr *= light->GetLightDefIntensity();
-						lg *= light->GetLightDefIntensity();
-						lb *= light->GetLightDefIntensity();
-
-						if (light->IsSubtractive())
-						{
-							float bright = (float)FVector3(lr, lg, lb).Length();
-							FVector3 lightColor(lr, lg, lb);
-							lr = (bright - lr) * -1;
-							lg = (bright - lg) * -1;
-							lb = (bright - lb) * -1;
-						}
-
-						out[0] += lr * frac;
-						out[1] += lg * frac;
-						out[2] += lb * frac;
-					}
+					if (frac > 0) cands.Push({ light, frac });
 				}
 			}
 		}
 	}
+	const int cap = r_light_maxpersprite;
+	if (cap > 0 && (int)cands.Size() > cap)
+	{
+		std::partial_sort(cands.begin(), cands.begin() + cap, cands.end(), [](const Cand &a, const Cand &b) { return a.frac > b.frac; });
+		cands.Resize(cap);
+	}
+	for (auto &c : cands)
+	{
+		light = c.light;
+		frac = c.frac;
+		const bool shadowed = light->shadowmapped && !hw_LightShadowCulled(light, Viewpoint.Pos, portalgroup);
+		if (frac > 0 && (!shadowed || (light->GetRadius() > 0 && HC_ShadowTestCached(light, x, y, z))))
+		{
+			lr = light->GetRed() / 255.0f;
+			lg = light->GetGreen() / 255.0f;
+			lb = light->GetBlue() / 255.0f;
+
+			if (light->target && (light->target->renderflags2 & RF2_LIGHTMULTALPHA))
+			{
+				float alpha = (float)light->target->Alpha;
+				lr *= alpha;
+				lg *= alpha;
+				lb *= alpha;
+			}
+
+			// Get GLDEFS intensity
+			lr *= light->GetLightDefIntensity();
+			lg *= light->GetLightDefIntensity();
+			lb *= light->GetLightDefIntensity();
+
+			if (light->IsSubtractive())
+			{
+				float bright = (float)FVector3(lr, lg, lb).Length();
+				FVector3 lightColor(lr, lg, lb);
+				lr = (bright - lr) * -1;
+				lg = (bright - lg) * -1;
+				lb = (bright - lb) * -1;
+			}
+
+			out[0] += lr * frac;
+			out[1] += lg * frac;
+			out[2] += lb * frac;
+		}
+	}
+}
+
+// HEADoom: effects (particles, visual thinkers) and clientside actors (blood, debris, casings) pile up to 1000+ after
+// fights, and each light here can cost a CPU shadow-map ray (ShadowTest). One that has not moved keeps its light for
+// 3-6 frames (staggered by address); a moved one is lit again at once. Clientside thinkers are not saved, which is why a
+// reload was fast (owner's performancespot, OPTIMIZATION.md). hc_fxlightcache 0 = every frame.
+// shortcut: a light switching on/off or flickering reaches resting effects up to 6 frames late
+static bool HC_FxLightCached(const void *key, const FVector3 &pos, float *out, bool store)
+{
+	struct Entry { const void *p; FVector3 pos; uint64_t frame; float out[3]; };
+	static thread_local Entry cache[4096];
+	static thread_local uint64_t frame, lastft;
+	if (screen->FrameTime != lastft) { lastft = screen->FrameTime; frame++; }
+	const uintptr_t h = uintptr_t(key) >> 4;
+	Entry &e = cache[(h ^ (h >> 12)) & 4095];
+	if (store) { e = { key, pos, frame, { out[0], out[1], out[2] } }; return true; }
+	if (!hc_fxlightcache || e.p != key || !(e.pos == pos) || frame - e.frame >= 3 + (h & 3)) return false;
+	out[0] = e.out[0]; out[1] = e.out[1]; out[2] = e.out[2];
+	return true;
 }
 
 void HWDrawInfo::GetDynSpriteLight(AActor *thing, particle_t *particle, float *out)
 {
 	if (thing && !(thing->renderflags2 & RF2_NODYNAMICLIGHTING))
 	{
-		GetDynSpriteLight(thing, (float)thing->X(), (float)thing->Y(), (float)thing->Center(), thing->section, thing->Sector->PortalGroup, out);
+		const bool cs = thing->ObjectFlags & OF_ClientSide;
+		const FVector3 pos((float)thing->X(), (float)thing->Y(), (float)thing->Center());
+		if (cs && HC_FxLightCached(thing, pos, out, false)) return;
+		GetDynSpriteLight(thing, pos.X, pos.Y, pos.Z, thing->section, thing->Sector->PortalGroup, out);
+		if (cs) HC_FxLightCached(thing, pos, out, true);
 	}
 	else if (particle && !(particle->flags & SPF_NODYNAMICLIGHTING))
 	{
-		GetDynSpriteLight(NULL, (float)particle->Pos.X, (float)particle->Pos.Y, (float)particle->Pos.Z, particle->subsector->section, particle->subsector->sector->PortalGroup, out);
+		const FVector3 pos((float)particle->Pos.X, (float)particle->Pos.Y, (float)particle->Pos.Z);
+		if (HC_FxLightCached(particle, pos, out, false)) return;
+		GetDynSpriteLight(NULL, pos.X, pos.Y, pos.Z, particle->subsector->section, particle->subsector->sector->PortalGroup, out);
+		HC_FxLightCached(particle, pos, out, true);
 	}
 }
 

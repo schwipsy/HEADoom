@@ -1057,7 +1057,9 @@ DEFINE_ACTION_FUNCTION_NATIVE(_Sector, SetXOffset, SetXOffset)
 
  static void SetEnvironmentID(sector_t *self, int envnum)
  {
-	 self->Level->Zones[self->ZoneNumber].Environment = S_FindEnvironment(envnum);
+	 auto &zone = self->Level->Zones[self->ZoneNumber];
+	 zone.Environment = S_FindEnvironment(envnum);
+	 zone.Authored = true;
  }
 
  DEFINE_ACTION_FUNCTION_NATIVE(_Sector, SetEnvironmentID, SetEnvironmentID)
@@ -1070,7 +1072,9 @@ DEFINE_ACTION_FUNCTION_NATIVE(_Sector, SetXOffset, SetXOffset)
 
  static void SetEnvironment(sector_t *self, const FString &env)
  {
-	 self->Level->Zones[self->ZoneNumber].Environment = S_FindEnvironment(env.GetChars());
+	 auto &zone = self->Level->Zones[self->ZoneNumber];
+	 zone.Environment = S_FindEnvironment(env.GetChars());
+	 zone.Authored = true;
  }
 
  DEFINE_ACTION_FUNCTION_NATIVE(_Sector, SetEnvironment, SetEnvironment)
@@ -1752,6 +1756,20 @@ DEFINE_ACTION_FUNCTION_NATIVE(_Sector, SetXOffset, SetXOffset)
 	 self->skytexture2 = FSetTextureID(sky2);
 	 InitSkyMap(self);
 	 return 0;
+ }
+
+ DEFINE_ACTION_FUNCTION(FLevelLocals, SetFXScale)
+ {
+	 PARAM_SELF_STRUCT_PROLOGUE(FLevelLocals);
+	 PARAM_FLOAT(s);
+	 self->fxscale = clamp(s, 0.01, 1.0);
+	 return 0;
+ }
+
+ DEFINE_ACTION_FUNCTION(FLevelLocals, FXScale)
+ {
+	 PARAM_SELF_STRUCT_PROLOGUE(FLevelLocals);
+	 ACTION_RETURN_FLOAT(self->FXScale());
  }
 
  DEFINE_ACTION_FUNCTION(FLevelLocals, ChangeSkyMist)
@@ -2736,12 +2754,18 @@ DEFINE_ACTION_FUNCTION_NATIVE(_AltHUD, GetLatency, Net_GetLatency)
 	return numret;
 }
 
+FBaseCVar *HC_FindCVarByName(FName name);	// c_cvars.cpp
+FBaseCVar *G_GetUserCVarByName(int playernum, FName name);	// g_game.cpp
+
 DEFINE_ACTION_FUNCTION(_CVar, GetCVar)
 {
 	PARAM_PROLOGUE;
 	PARAM_NAME(name);
 	PARAM_POINTER(plyr, player_t);
-	ACTION_RETURN_POINTER(GetCVar(plyr ? int(plyr - players) : -1, name.GetChars()));
+	// HEADoom: by Name, not text (same result as GetCVar(playernum, name.GetChars()))
+	FBaseCVar *cvar = HC_FindCVarByName(name);
+	if (cvar && (cvar->GetFlags() & CVAR_USERINFO)) cvar = G_GetUserCVarByName(plyr ? int(plyr - players) : -1, name);
+	ACTION_RETURN_POINTER(cvar);
 }
 
 

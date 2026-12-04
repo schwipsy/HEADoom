@@ -1592,7 +1592,11 @@ protected:
 
 	void Rehash()
 	{
-		Resize (Size << 1);
+		// HEADoom: grow only when live keys fill over half the table; otherwise rebuild at the same size, which frees
+		// the slots above LastFree (GetFreePos never looks there again). Always doubling made a map with steady
+		// insert/remove churn (light lists while lights move) grow without end, and iterating it got slower each
+		// minute: sprite render 5.1 ms vs 0.5 ms after a reload (2026-12-01).
+		Resize ((NumUsed + 1) * 2 > Size ? Size << 1 : Size);
 	}
 
 	Node *GetFreePos()

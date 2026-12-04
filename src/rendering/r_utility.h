@@ -167,6 +167,16 @@ double R_ClampVisibility(double vis);
 extern void R_FreePastViewers ();
 extern void R_ClearPastViewer (AActor *actor);
 
+struct HCSplitGraphics
+{
+	int ExtraPlayers = 0;
+	int ShadowMode = 2;
+	bool PlayerShadows = true;
+	int ActorShadows = 2;
+};
+
+extern HCSplitGraphics hcSplitGraphics;
+void R_SetupSplitGraphics();
 bool R_ShouldDrawSpriteShadow(AActor *thing);
 
 int WorldPaused(bool checkLag);

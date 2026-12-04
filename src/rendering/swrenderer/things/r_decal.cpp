@@ -40,6 +40,7 @@
 #include "v_palette.h"
 #include "r_data/colormaps.h"
 #include "texturemanager.h"
+#include "decallib.h"
 #include "swrenderer/line/r_wallsetup.h"
 #include "swrenderer/line/r_walldraw.h"
 #include "swrenderer/segments/r_drawsegment.h"
@@ -56,7 +57,13 @@ namespace swrenderer
 {
 	void RenderDecal::RenderDecals(RenderThread *thread, DrawSegment *draw_segment, seg_t *curline, const sector_t* lightsector, const short *walltop, const short *wallbottom, bool drawsegPass)
 	{
-		for (DBaseDecal *decal = curline->sidedef->AttachedDecals; decal != NULL; decal = decal->WallNext)
+		TArray<DBaseDecal *> overlays;
+		for (auto decal = curline->sidedef->AttachedDecals; decal; decal = decal->WallNext)
+		{
+			if (IsWallHoleOverlay(TexMan.GetGameTexture(decal->PicNum))) overlays.Push(decal);
+			else Render(thread, decal, draw_segment, curline, lightsector, walltop, wallbottom, drawsegPass);
+		}
+		for (auto decal : overlays)
 		{
 			Render(thread, decal, draw_segment, curline, lightsector, walltop, wallbottom, drawsegPass);
 		}

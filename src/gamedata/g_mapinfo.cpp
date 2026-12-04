@@ -306,6 +306,8 @@ void level_info_t::Reset()
 	hazardflash = 0xff00ff00;
 	fogdensity = 0;
 	outsidefogdensity = 0;
+	for (auto &v : hcShadow) v = NAN;
+	hcTimeOfDay = -1;
 	skyfog = 0;
 	thickfogdistance = -1.0f;
 	thickfogmultiplier = 30.0f;
@@ -1562,6 +1564,21 @@ DEFINE_MAP_OPTION(fogdensity, false)
 	parse.ParseAssign();
 	parse.sc.MustGetNumber();
 	info->fogdensity = clamp(parse.sc.Number, 0, 512) >> 1;
+}
+
+static void HC_ParseShadowOpt(FMapInfoParser &parse, float &v) { parse.ParseAssign(); parse.sc.MustGetFloat(); v = (float)parse.sc.Float; }
+DEFINE_MAP_OPTION(hc_shadowangle, false) { HC_ParseShadowOpt(parse, info->hcShadow[0]); }
+DEFINE_MAP_OPTION(hc_shadowpitch, false) { HC_ParseShadowOpt(parse, info->hcShadow[1]); }
+DEFINE_MAP_OPTION(hc_skyshadowangle, false) { HC_ParseShadowOpt(parse, info->hcShadow[2]); }
+DEFINE_MAP_OPTION(hc_skyshadowpitch, false) { HC_ParseShadowOpt(parse, info->hcShadow[3]); }
+DEFINE_MAP_OPTION(hc_timeofday, false)
+{
+	parse.ParseAssign();
+	parse.sc.MustGetString();
+	static const char *names[] = { "night", "dusk", "day", "afternoon" };
+	info->hcTimeOfDay = -1;
+	for (int i = 0; i < 4; i++) if (parse.sc.Compare(names[i])) info->hcTimeOfDay = i;
+	if (info->hcTimeOfDay < 0 && !parse.sc.Compare("auto")) parse.sc.ScriptMessage("hc_timeofday: expected night, dusk, day, afternoon or auto\n");
 }
 
 DEFINE_MAP_OPTION(outsidefogdensity, false)

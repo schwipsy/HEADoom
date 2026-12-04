@@ -3219,6 +3219,14 @@ void Net_DoCommand(int cmd, TArrayView<uint8_t>& stream, int player)
 		UseFlechette(player);
 		break;
 
+	case DEM_SPLITJOIN:
+	case DEM_SPLITCMD:
+	case DEM_SPLITLEAVE:
+	case DEM_SPLITWEAPON:
+	case DEM_SPLITNETEVENT:
+		G_SplitNetCommand(cmd, stream, player);
+		break;
+
 	default:
 		I_Error("Unknown net command: %d", cmd);
 		break;
@@ -3324,7 +3332,24 @@ void Net_SkipCommand(int cmd, TArrayView<uint8_t>& stream)
 		case DEM_DELCONTROLLER:
 		case DEM_KICK:
 		case DEM_WEAPSELECT:
+		case DEM_SPLITLEAVE:
 			skip = 1;
+			break;
+
+		case DEM_SPLITWEAPON:
+			skip = 2;
+			break;
+
+		case DEM_SPLITCMD:
+			skip = 17;
+			break;
+
+		case DEM_SPLITJOIN:
+			skip = strlen((char *)(stream.Data() + 2)) + 3;
+			break;
+
+		case DEM_SPLITNETEVENT:
+			skip = strlen((char *)(stream.Data() + 1)) + 15;
 			break;
 
 		case DEM_SAVEGAME:

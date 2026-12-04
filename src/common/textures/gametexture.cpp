@@ -409,6 +409,15 @@ void FGameTexture::SetSpriteRect()
 //
 //===========================================================================
 
+void FGameTexture::GetLayers(TArray<FTexture*>& layers)
+{
+	GetBaseLayers(layers);
+	for (auto mat : Material)
+	{
+		if (mat && mat->GetGeneratedNormal()) layers.Push(mat->GetGeneratedNormal());
+	}
+}
+
 void FGameTexture::CleanHardwareData(bool full)
 {
 	if (full) Base->CleanHardwareTextures();
@@ -417,8 +426,7 @@ void FGameTexture::CleanHardwareData(bool full)
 
 //===========================================================================
 //
-// Marks a texture that is drawn on the HUD or in 2D (menus, fonts, weapon
-// sprites and HUD models), which gl_texture_reduce must leave at full size.
+// Marks a texture that is drawn on the HUD or in 2D (menus, fonts and HUD models), which gl_texture_reduce must leave at full size.
 // If it was already uploaded reduced, the next use uploads it again.
 //
 //===========================================================================

@@ -122,6 +122,7 @@ struct ReverbContainer
 	bool Modified;
 	REVERB_PROPERTIES Properties;
 	bool SoftwareWater;
+	bool Transient = false;
 };
 
 struct SoundListener
@@ -133,6 +134,7 @@ struct SoundListener
 	bool valid;
 	ReverbContainer *Environment;
 	void* ListenerObject;
+	float ReverbGain = 1.f;
 };
 
 // Default rolloff information.

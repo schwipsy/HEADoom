@@ -219,6 +219,8 @@ public:
 							// radical like try a stuckmove
 	int			t_respawn;
 	int			LocalPad = -1;	// >= 0: a local splitscreen player driven by this controller
+	int			SplitOwner = -1;	// online: the player whose PC drives this splitscreen player
+	usercmd_t	NetCmd = {};	// online: last command received for it (DEM_SPLITCMD)
 	int			t_strafe;
 	int			t_react;
 	int			t_fight;

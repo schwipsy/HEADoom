@@ -35,6 +35,9 @@
 #include "flatvertices.h"
 #include "hw_lightbuffer.h"
 #include "hw_drawstructs.h"
+#include "c_cvars.h"
+
+EXTERN_CVAR(Bool, hc_autonormal_flats)
 #include "hw_renderstate.h"
 #include "texturemanager.h"
 #include "hw_viewpointbuffer.h"
@@ -212,7 +215,7 @@ void HWFlat::DrawSubsectors(HWDrawInfo *di, FRenderState &state)
 
 void HWFlat::DrawOtherPlanes(HWDrawInfo *di, FRenderState &state)
 {
-	state.SetMaterial(texture, UF_Texture, 0, CLAMP_NONE, NO_TRANSLATION, -1);
+	state.SetMaterial(texture, UF_Texture, CTF_MapScale | (hc_autonormal_flats ? CTF_AutoNormal : 0), CLAMP_NONE, NO_TRANSLATION, -1);
 
 	// Draw the subsectors assigned to it due to missing textures
 	auto pNode = (renderflags&SSRF_RENDERFLOOR) ?
@@ -244,7 +247,7 @@ void HWFlat::DrawFloodPlanes(HWDrawInfo *di, FRenderState &state)
 	// This requires a stencil because the projected plane interferes with
 	// the depth buffer
 
-	state.SetMaterial(texture, UF_Texture, 0, CLAMP_NONE, NO_TRANSLATION, -1);
+	state.SetMaterial(texture, UF_Texture, CTF_MapScale | (hc_autonormal_flats ? CTF_AutoNormal : 0), CLAMP_NONE, NO_TRANSLATION, -1);
 
 	// Draw the subsectors assigned to it due to missing textures
 	auto pNode = (renderflags&SSRF_RENDERFLOOR) ?
@@ -300,6 +303,8 @@ void HWFlat::DrawFloodPlanes(HWDrawInfo *di, FRenderState &state)
 //
 //
 //==========================================================================
+bool HC_OutdoorSector(const sector_t *sector);
+
 void HWFlat::DrawFlat(HWDrawInfo *di, FRenderState &state, bool translucent)
 {
 #ifdef _DEBUG
@@ -310,6 +315,8 @@ void HWFlat::DrawFlat(HWDrawInfo *di, FRenderState &state, bool translucent)
 #endif
 
 	int rel = getExtraLight();
+	const int tmode = state.GetTextureMode();
+	if (HC_OutdoorSector(sector)) state.SetTextureMode(tmode | 0x400000);	// normal-map sun: sky direction (material_normal.fp)
 
 	state.SetNormal(plane.plane.Normal().X, plane.plane.Normal().Z, plane.plane.Normal().Y);
 
@@ -332,14 +339,14 @@ void HWFlat::DrawFlat(HWDrawInfo *di, FRenderState &state, bool translucent)
 	{
 		if (sector->special != GLSector_Skybox)
 		{
-			state.SetMaterial(texture, UF_Texture, 0, CLAMP_NONE, NO_TRANSLATION, -1);
+			state.SetMaterial(texture, UF_Texture, CTF_MapScale | (hc_autonormal_flats ? CTF_AutoNormal : 0), CLAMP_NONE, NO_TRANSLATION, -1);
 			SetPlaneTextureRotation(state, &plane, texture);
 			DrawSubsectors(di, state);
 			state.EnableTextureMatrix(false);
 		}
 		else if (!hacktype)
 		{
-			state.SetMaterial(texture, UF_Texture, 0, CLAMP_XY, NO_TRANSLATION, -1);
+			state.SetMaterial(texture, UF_Texture, CTF_MapScale | (hc_autonormal_flats ? CTF_AutoNormal : 0), CLAMP_XY, NO_TRANSLATION, -1);
 			state.SetLightIndex(dynlightindex);
 			state.Draw(DT_TriangleStrip,iboindex, 4);
 			flatvertices += 4;
@@ -360,7 +367,7 @@ void HWFlat::DrawFlat(HWDrawInfo *di, FRenderState &state, bool translucent)
 		{
 			if (!texture->GetTranslucency()) state.AlphaFunc(Alpha_GEqual, gl_mask_threshold);
 			else state.AlphaFunc(Alpha_GEqual, 0.f);
-			state.SetMaterial(texture, UF_Texture, 0, CLAMP_NONE, NO_TRANSLATION, -1);
+			state.SetMaterial(texture, UF_Texture, CTF_MapScale | (hc_autonormal_flats ? CTF_AutoNormal : 0), CLAMP_NONE, NO_TRANSLATION, -1);
 			SetPlaneTextureRotation(state, &plane, texture);
 			DrawSubsectors(di, state);
 			state.EnableTextureMatrix(false);
@@ -371,6 +378,7 @@ void HWFlat::DrawFlat(HWDrawInfo *di, FRenderState &state, bool translucent)
 	state.SetAddColor(0);
 	state.ApplyTextureManipulation(nullptr);
 	if (plane.plane.dithertransflag) state.SetEffect(EFF_NONE);
+	state.SetTextureMode(tmode);
 }
 
 //==========================================================================
@@ -468,7 +476,7 @@ void HWFlat::SetFrom3DFloor(F3DFloor *rover, bool top, bool underside)
 	else
 	{
 		CopyFrom3DLight(Colormap, light);
-		FlatColor = plane.model->SpecialColors[plane.isceiling];
+		FlatColor = plane.model->GetRenderSpecialColor(plane.isceiling);
 		AddColor = plane.model->AdditiveColors[plane.isceiling];
 		TextureFx = &plane.model->planes[plane.isceiling].TextureFx;
 	}
@@ -524,7 +532,7 @@ void HWFlat::ProcessSector(HWDrawInfo *di, sector_t * frontsector, int which)
 
 		lightlevel = RescaleLightLevel(frontsector->GetFloorLight());
 		Colormap = frontsector->Colormap;
-		FlatColor = frontsector->SpecialColors[sector_t::floor];
+		FlatColor = frontsector->GetRenderSpecialColor(sector_t::floor);
 		AddColor = frontsector->AdditiveColors[sector_t::floor];
 		TextureFx = &frontsector->planes[sector_t::floor].TextureFx;
 
@@ -582,7 +590,7 @@ void HWFlat::ProcessSector(HWDrawInfo *di, sector_t * frontsector, int which)
 
 		lightlevel = RescaleLightLevel(frontsector->GetCeilingLight());
 		Colormap = frontsector->Colormap;
-		FlatColor = frontsector->SpecialColors[sector_t::ceiling];
+		FlatColor = frontsector->GetRenderSpecialColor(sector_t::ceiling);
 		AddColor = frontsector->AdditiveColors[sector_t::ceiling];
 		TextureFx = &frontsector->planes[sector_t::ceiling].TextureFx;
 		port = frontsector->ValidatePortal(sector_t::ceiling);

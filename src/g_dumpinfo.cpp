@@ -115,6 +115,9 @@ CCMD (countdecals)
 
 		while (iterator.Next())
 			count++;
+		auto local = Level->GetClientSideThinkerIterator<DImpactDecal>(NAME_None, STAT_AUTODECAL);
+		while (local.Next())
+			count++;
 
 		Printf("%s: Counted %d impact decals, level counter is at %d\n", Level->MapName.GetChars(), count, Level->ImpactDecalCount);
 	}

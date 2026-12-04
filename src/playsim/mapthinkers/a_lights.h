@@ -25,12 +25,14 @@ class DLighting : public DSectorEffect
 	DECLARE_CLASS(DLighting, DSectorEffect)
 public:
 	static const int DEFAULT_STAT = STAT_LIGHT;
+	virtual int SteadyLight() const { return -1; }
 };
 
 class DFireFlicker : public DLighting
 {
 	DECLARE_CLASS(DFireFlicker, DLighting)
 public:
+	int SteadyLight() const override { return m_MaxLight; }
 	void Construct(sector_t *sector);
 	void Construct(sector_t *sector, int upper, int lower);
 	void		Serialize(FSerializer &arc);
@@ -45,6 +47,7 @@ class DFlicker : public DLighting
 {
 	DECLARE_CLASS(DFlicker, DLighting)
 public:
+	int SteadyLight() const override { return m_MaxLight; }
 	void Construct(sector_t *sector, int upper, int lower);
 	void		Serialize(FSerializer &arc);
 	void		Tick();
@@ -58,6 +61,7 @@ class DLightFlash : public DLighting
 {
 	DECLARE_CLASS(DLightFlash, DLighting)
 public:
+	int SteadyLight() const override { return m_MaxLight; }
 	void Construct(sector_t *sector);
 	void Construct(sector_t *sector, int min, int max);
 	void		Serialize(FSerializer &arc);
@@ -74,6 +78,7 @@ class DStrobe : public DLighting
 {
 	DECLARE_CLASS(DStrobe, DLighting)
 public:
+	int SteadyLight() const override { return m_MaxLight; }
 	void Construct(sector_t *sector, int utics, int ltics, bool inSync);
 	void Construct(sector_t *sector, int upper, int lower, int utics, int ltics);
 	void		Serialize(FSerializer &arc);
@@ -90,6 +95,7 @@ class DGlow : public DLighting
 {
 	DECLARE_CLASS(DGlow, DLighting)
 public:
+	int SteadyLight() const override { return m_MaxLight; }
 	void Construct(sector_t *sector);
 	void		Serialize(FSerializer &arc);
 	void		Tick();
@@ -104,6 +110,7 @@ class DGlow2 : public DLighting
 {
 	DECLARE_CLASS(DGlow2, DLighting)
 public:
+	int SteadyLight() const override { return m_OneShot ? -1 : m_Start; }
 	void Construct(sector_t *sector, int start, int end, int tics, bool oneshot);
 	void		Serialize(FSerializer &arc);
 	void		Tick();
@@ -120,6 +127,7 @@ class DPhased : public DLighting
 {
 	DECLARE_CLASS(DPhased, DLighting)
 public:
+	int SteadyLight() const override { return m_BaseLevel; }
 	void Construct(sector_t *sector, int baselevel = 0, int phase = 0);
 	// These are for internal use only but the Create template needs access to them.
 	void Construct();

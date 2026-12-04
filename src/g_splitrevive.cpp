@@ -29,9 +29,11 @@
 #include "printf.h"
 #include "vm.h"
 
-int G_GetLocalPlayers(int out[MAXPLAYERS]);
+#include "b_bot.h"
 
 #include "g_game.h"
+#include "gstrings.h"
+#include "texturemanager.h"
 #include "cmdlib.h"
 #include "resourcefile.h"
 #include "serializer.h"
@@ -66,7 +68,7 @@ CVAR(Int, splitscreen_revive_seconds, 6, CVAR_ARCHIVE | CVAR_GLOBALCONFIG | CVAR
 CVAR(Int, splitscreen_revive_health, 25, CVAR_ARCHIVE | CVAR_GLOBALCONFIG | CVAR_SERVERINFO)
 CVAR(Float, splitscreen_revive_range, 96.f, CVAR_ARCHIVE | CVAR_GLOBALCONFIG | CVAR_SERVERINFO)
 CVAR(Bool, sv_coopreviving, true, CVAR_ARCHIVE | CVAR_SERVERINFO)	// online co-op: revive partners, reload when everyone is down
-// HUD: 1 while this PC's player is down and a partner can still revive them (SBARINFO hides the death screen)
+// HUD: 1 while this PC's player is down in co-op (SBARINFO hides the death screen; the engine draws the co-op text)
 CVAR(Int, hud_coopwaitrevive, 0, CVAR_NOSET | CVAR_NOSAVE)
 
 static int ReviveProgress[MAXPLAYERS];	// tics of reviving done on this (dead) player
@@ -76,11 +78,10 @@ static int ReviveTarget[MAXPLAYERS];	// for living players: the downed partner i
 // Everyone who takes part: all players online, the local players in splitscreen.
 static int GetCoopPlayers(int out[MAXPLAYERS])
 {
-	if (!netgame)
-		return G_GetLocalPlayers(out);
+	// Not G_GetLocalPlayers: the split HUD pass swaps consoleplayer per view, which would drop player 1 from that list.
 	int count = 0;
 	for (int i = 0; i < MAXPLAYERS; i++)
-		if (playeringame[i]) out[count++] = i;
+		if (playeringame[i] && (netgame || players[i].Bot == nullptr || players[i].Bot->LocalPad >= 0)) out[count++] = i;
 	return count;
 }
 
@@ -179,10 +180,8 @@ void G_TickSplitRevive()
 	}
 
 	// local HUD state only (not part of the game)
-	bool partnerUp = false;
-	for (int a = 0; a < count; a++)
-		if (locals[a] != consoleplayer && IsUp(locals[a])) partnerUp = true;
-	const int wait = IsDown(consoleplayer) && partnerUp ? 1 : 0;
+	// co-op shows its own down / everyone-down text (G_DrawSplitReviveHud), so the death screen image stays hidden
+	const int wait = IsDown(consoleplayer) ? 1 : 0;
 	if (hud_coopwaitrevive != wait)
 	{
 		UCVarValue v; v.Int = wait;
@@ -192,7 +191,7 @@ void G_TickSplitRevive()
 
 //==========================================================================
 //
-// Called from DoReborn for a player who pressed Use while dead. Online, when
+// Called from DoReborn for a player who pressed Use while dead. In co-op (online or splitscreen), when
 // nobody is up any more, loads the last save on every PC (all PCs save the same
 // games, so every PC has it) or restarts the map. Returns true if it handled it.
 //
@@ -200,7 +199,7 @@ void G_TickSplitRevive()
 
 bool G_CoopAllDownReload(FLevelLocals* Level, int playernum)
 {
-	if (!netgame || !G_CoopReviveActive() || players[playernum].playerstate != PST_REBORN)
+	if (!G_CoopReviveActive() || players[playernum].playerstate != PST_REBORN)
 		return false;
 	int list[MAXPLAYERS];
 	const int count = GetCoopPlayers(list);
@@ -277,7 +276,9 @@ void G_CoopCheckpoint(AActor* activator)
 static void DrawCentered(const char* text, double y, double scale, int color)
 {
 	const double w = SmallFont->StringWidth(text) * scale;
-	DrawText(twod, SmallFont, color, (twod->GetWidth() - w) / 2, y, text, DTA_ScaleX, scale, DTA_ScaleY, scale, TAG_DONE);
+	const double x = (twod->GetWidth() - w) / 2;
+	DrawText(twod, SmallFont, CR_BLACK, x + scale, y + scale, text, DTA_ScaleX, scale, DTA_ScaleY, scale, TAG_DONE);	// shadow: readable on the red death tint
+	DrawText(twod, SmallFont, color, x, y, text, DTA_ScaleX, scale, DTA_ScaleY, scale, TAG_DONE);
 }
 
 static void DrawBar(double y, double scale, double frac)
@@ -289,14 +290,54 @@ static void DrawBar(double y, double scale, double frac)
 	Dim(twod, PalEntry(255, 14, 146, 238), 1.f, x, int(y), int(w * clamp(frac, 0., 1.)), h);
 }
 
+// LANGUAGE text with the English fallback when the key is missing
+static const char* Txt(const char* key, const char* def)
+{
+	const char* t = GStrings.CheckString(key);
+	return t ? t : def;
+}
+
+FString G_PromptImage(int pnum, const char* cmd);
+FString G_PromptKeyName(const char* cmd);
+
+// fmt's first %s is the Use key: the controller button image for a player on a pad,
+// else the bound key name; a second %s gets name.
+static void DrawUsePrompt(const char* fmt, int pnum, const char* name, double y, double scale, int color)
+{
+	const FString f = fmt;
+	const ptrdiff_t at = f.IndexOf("%s");
+	const FString img = G_PromptImage(pnum, "+use");
+	const FTextureID tex = img.IsEmpty() ? FNullTextureID() : TexMan.CheckForTexture(img.GetChars(), ETextureType::Any);
+	if (at < 0 || !tex.isValid())
+	{
+		FString key = G_PromptKeyName("+use");
+		if (key.IsEmpty()) key = Txt("COOP_USEKEY", "Use");
+		FString msg;
+		msg.Format(fmt, key.GetChars(), name);
+		DrawCentered(msg.GetChars(), y, scale, color);
+		return;
+	}
+	const FString left = f.Left(at);
+	FString right;
+	right.Format(f.Mid(at + 2).GetChars(), name);
+	const double h = SmallFont->GetHeight() * scale, isz = h * 1.8;
+	const double lw = SmallFont->StringWidth(left.GetChars()) * scale;
+	double x = (twod->GetWidth() - lw - isz - SmallFont->StringWidth(right.GetChars()) * scale) / 2;
+	for (int pass = 0; pass < 2; pass++)	// shadow, then text
+	{
+		const double o = pass ? 0 : scale;
+		DrawText(twod, SmallFont, pass ? color : CR_BLACK, x + o, y + o, left.GetChars(), DTA_ScaleX, scale, DTA_ScaleY, scale, TAG_DONE);
+		DrawText(twod, SmallFont, pass ? color : CR_BLACK, x + lw + isz + o, y + o, right.GetChars(), DTA_ScaleX, scale, DTA_ScaleY, scale, TAG_DONE);
+	}
+	DrawTexture(twod, TexMan.GetGameTexture(tex), x + lw, y + h / 2 - isz / 2, DTA_DestWidthF, isz, DTA_DestHeightF, isz, TAG_DONE);
+}
+
 void G_DrawSplitReviveHud(int pnum)
 {
 	if (!G_CoopReviveActive() || pnum < 0 || pnum >= MAXPLAYERS || !playeringame[pnum])
 		return;
 	const double scale = max(1., twod->GetHeight() / 270.);
 	const double y = twod->GetHeight() * 0.62;
-	const bool usingPad = players[pnum].Bot != nullptr;	// extra splitscreen players always use a controller
-	const char* useKey = usingPad ? "Y" : "Use";
 
 	if (IsDown(pnum))
 	{
@@ -306,31 +347,29 @@ void G_DrawSplitReviveHud(int pnum)
 
 		if (!partnerUp)
 		{
-			if (netgame && gSplitFrame.count <= 1)
-				return;	// the status bar shows the death screen (Use loads the last save)
-			FString msg;
-			msg.Format("Everyone is down. Press %s to load the last save", useKey);
-			DrawCentered(msg.GetChars(), y, scale, CR_RED);
+			DrawUsePrompt(Txt("COOP_ALLDOWN", "Everyone is down. Press %s to load the last save"), pnum, "", y, scale, CR_RED);
 		}
 		else if (ReviveBy[pnum] >= 0 || ReviveProgress[pnum] > 0)
 		{
-			DrawCentered("Being revived...", y, scale, CR_WHITE);
+			DrawCentered(Txt("COOP_BEINGREVIVED", "Being revived..."), y, scale, CR_WHITE);
 			DrawBar(y + SmallFont->GetHeight() * scale + 4, scale, ReviveProgress[pnum] / double(ReviveTics()));
 		}
 		else
-			DrawCentered("You are down. Wait for a partner to revive you", y, scale, CR_WHITE);
+			DrawCentered(Txt("COOP_YOUAREDOWN", "You are down. Wait for a partner to revive you"), y, scale, CR_WHITE);
 		return;
 	}
 
 	const int target = ReviveTarget[pnum];
 	if (target >= 0)
 	{
-		FString msg;
 		if (ReviveBy[target] == pnum)
-			msg.Format("Reviving %s...", players[target].userinfo.GetName());
+		{
+			FString msg;
+			msg.Format(Txt("COOP_REVIVING", "Reviving %s..."), players[target].userinfo.GetName());
+			DrawCentered(msg.GetChars(), y, scale, CR_WHITE);
+		}
 		else
-			msg.Format("Hold %s to revive %s", useKey, players[target].userinfo.GetName());
-		DrawCentered(msg.GetChars(), y, scale, CR_WHITE);
+			DrawUsePrompt(Txt("COOP_HOLDREVIVE", "Hold %s to revive %s"), pnum, players[target].userinfo.GetName(), y, scale, CR_WHITE);
 		if (ReviveProgress[target] > 0)
 			DrawBar(y + SmallFont->GetHeight() * scale + 4, scale, ReviveProgress[target] / double(ReviveTics()));
 	}

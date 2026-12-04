@@ -82,6 +82,8 @@ void HWViewpointBuffer::Set2D(FRenderState &di, int width, int height, int pll)
 	matrices.mGlobVis = 1.f;
 	matrices.mPalLightLevels = pll;
 	matrices.mClipLine.X = -10000000.0f;
+	matrices.mHCSun = { 0.f, 1.f, 0.f, 0.f };
+	matrices.mHCSunIn = { 0.f, 1.f, 0.f, 0.f };
 	matrices.mShadowmapFilter = gl_shadowmap_filter;
 	matrices.mLightBlendMode = 0;
 

@@ -215,6 +215,8 @@ bool FGLRenderState::ApplyShader()
 		activeShader->cur->muNormalViewMatrix.Set(&mHwUniforms->mNormalViewMatrix);
 		activeShader->cur->muCameraPos.Set(&mHwUniforms->mCameraPos.X);
 		activeShader->cur->muClipLine.Set(&mHwUniforms->mClipLine.X);
+		activeShader->cur->muHCSun.Set(&mHwUniforms->mHCSun.X);
+		activeShader->cur->muHCSunIn.Set(&mHwUniforms->mHCSunIn.X);
 		activeShader->cur->muGlobVis.Set(mHwUniforms->mGlobVis);
 		activeShader->cur->muPalLightLevels.Set(mHwUniforms->mPalLightLevels & 0xFF); // JUST pass the pal levels, clear the top bits
 		activeShader->cur->muViewHeight.Set(mHwUniforms->mViewHeight);
@@ -246,9 +248,7 @@ bool FGLRenderState::ApplyShader()
 	activeShader->cur->muTextureModulateColor.Set(mStreamData.uTextureModulateColor);
 	activeShader->cur->muTextureBlendColor.Set(mStreamData.uTextureBlendColor);
 	activeShader->cur->muDetailParms.Set(&mStreamData.uDetailParms.X);
-#ifdef NPOT_EMULATION
 	activeShader->cur->muNpotEmulation.Set(&mStreamData.uNpotEmulation.X);
-#endif
 
 	if (flavour.useColorMap)
 	{

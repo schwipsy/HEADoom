@@ -38,6 +38,8 @@
 #include "i_interface.h"
 #include "i_system.h"
 #include "i_time.h"
+#include "m_argv.h"
+#include <chrono>
 #include "menu.h"
 #include "menustate.h"
 #include "printf.h"
@@ -377,6 +379,10 @@ void AddToConsole (PrintFlag printlevel, const char *text)
 //
 //==========================================================================
 
+FARG(logtime, "Debug", "Adds a timestamp to each log line.", "",
+	"Prefixes every line written by +logfile with the seconds since the program started.");
+static const auto LogStartTime = std::chrono::steady_clock::now();
+
 void WriteLineToLog(FILE *LogFile, const char *outline)
 {
 	// Strip out any color escape sequences before writing to the log file
@@ -405,7 +411,20 @@ void WriteLineToLog(FILE *LogFile, const char *outline)
 	}
 	*dstp = 0;
 
-	fputs(copy.Data(), LogFile);
+	// -logtime: prefix each log line with seconds since the exe started (finds slow startup steps)
+	static const bool logtime = Args && Args->CheckParm(FArg_logtime);
+	if (logtime)
+	{
+		static bool atLineStart = true;
+		double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - LogStartTime).count();
+		for (const char *c = copy.Data(); *c; c++)
+		{
+			if (atLineStart) fprintf(LogFile, "[%8.3f] ", secs);
+			fputc(*c, LogFile);
+			atLineStart = *c == '\n';
+		}
+	}
+	else fputs(copy.Data(), LogFile);
 	fflush(LogFile);
 }
 

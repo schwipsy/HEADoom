@@ -107,15 +107,16 @@ void FTextureManager::DeleteAll()
 
 void FTextureManager::FlushAll()
 {
+	TArray<FTexture *> layers;
 	for (int i = TexMan.NumTextures() - 1; i >= 0; i--)
 	{
-		for (int j = 0; j < 2; j++)
-		{
-			Textures[i].Texture->CleanHardwareData();
-			delete Textures[i].Texture->GetSoftwareTexture();
-			calcShouldUpscale(Textures[i].Texture);
-			Textures[i].Texture->SetSoftwareTexture(nullptr);
-		}
+		auto tex = Textures[i].Texture;
+		tex->CleanHardwareData(false);
+		tex->GetLayers(layers);
+		for (auto layer : layers) layer->CleanHardwareTextures();
+		delete tex->GetSoftwareTexture();
+		calcShouldUpscale(tex);
+		tex->SetSoftwareTexture(nullptr);
 	}
 }
 

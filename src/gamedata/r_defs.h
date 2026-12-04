@@ -497,6 +497,7 @@ enum
 	SECMF_LIFT				= 2048,	// For MBF monster AI
 	SECMF_HURTMONSTERS		= 4096, // Monsters in this sector are hurt like players.
 	SECMF_HARMINAIR			= 8192, // Actors in this sector are also hurt mid-air.
+	SECMF_BULLETPASS		= 16384, // As a 3D floor control sector: hitscans damage it and carry on through (3D glass).
 };
 
 enum
@@ -695,6 +696,25 @@ struct sector_t
 
 	bool transdoor;							// For transparent door hacks
 	short		lightlevel;
+	enum HCLightingProperty
+	{
+		HC_LightColor = 1 << 5, HC_Fade = 1 << 6, HC_Desaturation = 1 << 7,
+		HC_FloorGlowColor = 1 << 8, HC_CeilingGlowColor = 1 << 9,
+		HC_FloorGlowHeight = 1 << 10, HC_CeilingGlowHeight = 1 << 11,
+		HC_FogDensity = 1 << 12, HC_Brightness = 1 << 13
+		// Bits 0 through 4 correspond to SpecialColors slots.
+	};
+	uint16_t HCAuthoredLighting;
+	PalEntry HCAutoSpecialColors[5];
+	PalEntry HCAutoGlowColors[2];
+	float HCAutoGlowHeights[2];
+
+	PalEntry GetRenderSpecialColor(int slot) const
+	{
+		const auto authored = SpecialColors[slot];
+		return authored == 0xffffffff && HCAutoSpecialColors[slot].a
+			? HCAutoSpecialColors[slot] : authored;
+	}
 	uint16_t MoreFlags;						// [RH] Internal sector flags
 	uint32_t Flags;							// Sector flags
 
@@ -1161,6 +1181,7 @@ struct ReverbContainer;
 struct zone_t
 {
 	ReverbContainer *Environment;
+	bool Authored;
 };
 
 
@@ -1259,6 +1280,13 @@ struct side_t
 	uint32_t	LeftSide, RightSide;	// [RH] Group walls into loops
 	uint16_t	TexelLength;
 	int16_t		Light;
+	enum HCLightingProperty
+	{
+		HC_TierLight = 1, HC_UpperColor = 1 << 3, HC_LowerColor = 1 << 6,
+		HC_OwnColors = 1 << 9, HC_BaseLight = 1 << 12
+	};
+	uint16_t HCAuthoredLighting;
+	int8_t HCAutoLightLift[3];	// signed: the load bake also darkens walls
 	int16_t		TierLights[3];	// per-tier light levels
 	uint16_t	Flags;
 	double		alpha;
@@ -1432,7 +1460,16 @@ struct side_t
 		auto &part = textures[which];
 		if (part.flags & part::NoGradient) slot = 0;
 		if (part.flags & part::FlipGradient) slot ^= 1;
-		return (part.flags & part::UseOwnSpecialColors) ? part.SpecialColors[slot] : frontsector->SpecialColors[sector_t::walltop + slot];
+		const int sectorSlot = sector_t::walltop + slot;
+		const unsigned mask = (slot == walltop ? HC_UpperColor : HC_LowerColor) << which;
+		const auto automatic = frontsector->HCAutoSpecialColors[sectorSlot];
+		if (part.flags & part::UseOwnSpecialColors)
+		{
+			const auto own = part.SpecialColors[slot];
+			return automatic.a && own == 0 && !(HCAuthoredLighting & mask) ? automatic : own;
+		}
+		return HCAuthoredLighting & mask ? frontsector->SpecialColors[sectorSlot]
+			: frontsector->GetRenderSpecialColor(sectorSlot);
 	}
 
 	void EnableAdditiveColor(int which, bool enable)

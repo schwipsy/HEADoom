@@ -49,6 +49,9 @@ struct AABBTreeLine
 {
 	float x, y;
 	float dx, dy;
+	// HEADoom: opening heights at v1, v2 (front floor, front ceiling, back floor, back ceiling) for height-aware light.
+	// One-sided: back floor 1e6, back ceiling -1e6 (never open). Layout matches GPULine in shadowmap.fp.
+	float ff1, ff2, fc1, fc2, bf1, bf2, bc1, bc2;
 };
 
 class LevelAABBTree
@@ -91,7 +94,7 @@ protected:
 	bool OverlapRayAABB(const DVector2 &ray_start2d, const DVector2 &ray_end2d, const AABBTreeNode &node);
 
 	// Intersection test between a ray and a line segment
-	double IntersectRayLine(const DVector2 &ray_start, const DVector2 &ray_end, int line_index, const DVector2 &raydelta, double rayd, double raydist2);
+	double IntersectRayLine(const DVector2 &ray_start, const DVector2 &ray_end, int line_index, const DVector2 &raydelta, double rayd, double raydist2, double z0 = 0, double z1 = 0);
 
 
 };

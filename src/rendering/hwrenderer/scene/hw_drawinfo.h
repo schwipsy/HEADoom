@@ -108,6 +108,9 @@ enum DrawListType
 
 	GLDL_TRANSLUCENT,
 	GLDL_TRANSLUCENTBORDER,
+	GLDL_SURFACEBLOOD,
+	GLDL_SURFACEMARKS,
+	GLDL_GLOWS,	// HEADoom fake-light floor/ceiling glows (HC_FakeLight sprites), drawn unsorted first in RenderTranslucent
 
 	GLDL_TYPES,
 };
@@ -156,6 +159,8 @@ struct HWDrawInfo
 	ELightMode lightmode;
 
 	FLevelLocals *Level;
+	TArray<int> SteadySectorLights;
+	int SteadyLight(const sector_t *sector, bool sprite) const;
 	HWDrawInfo * outer = nullptr;
 	int FullbrightFlags;
 	std::atomic<int> spriteindex;
@@ -180,7 +185,7 @@ struct HWDrawInfo
 	HWViewpointUniforms VPUniforms;	// per-viewpoint uniform state
 	VSMatrix ProjectionMatrix2;
 	TArray<HWPortal *> Portals;
-	TArray<HWDecal *> Decals[2];	// the second slot is for mirrors which get rendered in a separate pass.
+	TArray<HWDecal *> Decals[3];	// Wall decals, mirror decals, and wall hole overlays.
 	TArray<HUDSprite> hudsprites;	// These may just be stored by value.
 	//TArray<ACorona*> Coronas;
 	uint64_t LastFrameTime = 0;
@@ -347,7 +352,7 @@ public:
 	void AddSprite(HWSprite *sprite, bool translucent);
 
 
-	HWDecal *AddDecal(bool onmirror);
+	HWDecal *AddDecal(bool onmirror, bool holeOverlay);
 
 	void SetFallbackLightMode()
 	{

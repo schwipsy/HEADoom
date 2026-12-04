@@ -265,6 +265,8 @@ bool FShader::Load(const char * name, const char * vert_prog_lump_, const char *
 
 		uniform	vec4 uCameraPos;
 		uniform	vec4 uClipLine;
+		uniform	vec4 uHCSun;
+		uniform	vec4 uHCSunIn;
 
 		uniform	float uGlobVis;			// uGlobVis = R_GetGlobVis(r_visibility) / 32.0
 		uniform	int uPalLightLevels;
@@ -305,6 +307,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump_, const char *
 		uniform vec4 uSplitBottomPlane;
 
 		uniform vec4 uDetailParms;
+		uniform vec4 uNpotEmulation;
 		// Lighting + Fog
 		uniform vec4 uLightAttr;
 		#define uLightLevel uLightAttr.a
@@ -370,7 +373,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump_, const char *
 	)";
 
 #ifdef NPOT_EMULATION
-	i_data += "#define NPOT_EMULATION\nuniform vec2 uNpotEmulation;\n";
+	i_data += "#define NPOT_EMULATION\n";
 #endif
 
 	int vp_lump = fileSystem.CheckNumForFullName(vert_prog_lump.GetChars(), 0);
@@ -551,6 +554,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump_, const char *
 		if (!linked)
 		{
 			// only print message if there's an error.
+			Printf(PRINT_LOG, "Init Shader '%s':\n%s\n", name, error.GetChars());
 			I_Error("Init Shader '%s':\n%s\n", name, error.GetChars());
 		}
 	}
@@ -566,6 +570,8 @@ bool FShader::Load(const char * name, const char * vert_prog_lump_, const char *
 
 	shaderData->muCameraPos.Init(shaderData->hShader, "uCameraPos");
 	shaderData->muClipLine.Init(shaderData->hShader, "uClipLine");
+	shaderData->muHCSun.Init(shaderData->hShader, "uHCSun");
+	shaderData->muHCSunIn.Init(shaderData->hShader, "uHCSunIn");
 
 	shaderData->muGlobVis.Init(shaderData->hShader, "uGlobVis");
 	shaderData->muPalLightLevels.Init(shaderData->hShader, "uPalLightLevels");
@@ -606,9 +612,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump_, const char *
 	shaderData->muTextureModulateColor.Init(shaderData->hShader, "uTextureModulateColor");
 	shaderData->muTextureBlendColor.Init(shaderData->hShader, "uTextureBlendColor");
 	shaderData->muTimer.Init(shaderData->hShader, "timer");
-#ifdef NPOT_EMULATION
 	shaderData->muNpotEmulation.Init(shaderData->hShader, "uNpotEmulation");
-#endif
 	shaderData->muFixedColormapStart.Init(shaderData->hShader, "uFixedColormapStart");
 	shaderData->muFixedColormapRange.Init(shaderData->hShader, "uFixedColormapRange");
 

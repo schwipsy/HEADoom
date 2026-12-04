@@ -34,6 +34,9 @@
 // Set by the game while several splitscreen views share the frame; lens distortion
 // would bend all views as one image, so it is skipped then.
 bool hw_SplitscreenActive = false;
+// With 3 or 4 split views every view draws less far (this fraction of the usual light, shadow, sprite and particle distances)
+CVAR(Float, splitscreen_bigscale, 0.75f, CVAR_ARCHIVE)
+float hw_SplitScale = 1.f;
 
 Postprocess hw_postprocess;
 
@@ -43,6 +46,10 @@ TArray<PostProcessShader> PostProcessShaders;
 bool gpuStatActive = false;
 bool keepGpuStatActive = false;
 FString gpuStatOutput;
+EXTERN_CVAR(Float, gl_bloom_threshold)
+EXTERN_CVAR(Float, gl_bloom_intensity)
+EXTERN_CVAR(Int, gl_bloom_levels)
+EXTERN_CVAR(Bool, gl_bloom_fast)
 
 ADD_STAT(gpu)
 {
@@ -93,6 +100,10 @@ void PPBloom::RenderBloom(PPRenderState *renderstate, int sceneWidth, int sceneH
 	ExtractUniforms extractUniforms;
 	extractUniforms.Scale = screen->SceneScale();
 	extractUniforms.Offset = screen->SceneOffset();
+	extractUniforms.Threshold = gl_bloom_threshold;
+	extractUniforms.Intensity = gl_bloom_intensity;
+	extractUniforms.Padding0 = extractUniforms.Padding1 = 0;
+	const int numLevels = gl_bloom_levels;
 
 	auto &level0 = levels[0];
 
@@ -111,14 +122,17 @@ void PPBloom::RenderBloom(PPRenderState *renderstate, int sceneWidth, int sceneH
 	BlurUniforms blurUniforms;
 	ComputeBlurSamples(7, blurAmount, blurUniforms.SampleWeights);
 
-	// Blur and downscale:
-	for (int i = 0; i < NumBloomLevels - 1; i++)
+	// Blur and downscale (gl_bloom_fast: the linear downscale alone, blur on the way up only):
+	for (int i = 0; i < numLevels - 1; i++)
 	{
 		auto &blevel = levels[i];
 		auto &next = levels[i + 1];
 
-		BlurStep(renderstate, blurUniforms, blevel.VTexture, blevel.HTexture, blevel.Viewport, false);
-		BlurStep(renderstate, blurUniforms, blevel.HTexture, blevel.VTexture, blevel.Viewport, true);
+		if (!gl_bloom_fast)
+		{
+			BlurStep(renderstate, blurUniforms, blevel.VTexture, blevel.HTexture, blevel.Viewport, false);
+			BlurStep(renderstate, blurUniforms, blevel.HTexture, blevel.VTexture, blevel.Viewport, true);
+		}
 
 		// Linear downscale:
 		renderstate->Clear();
@@ -132,7 +146,7 @@ void PPBloom::RenderBloom(PPRenderState *renderstate, int sceneWidth, int sceneH
 	}
 
 	// Blur and upscale:
-	for (int i = NumBloomLevels - 1; i > 0; i--)
+	for (int i = numLevels - 1; i > 0; i--)
 	{
 		auto &blevel = levels[i];
 		auto &next = levels[i - 1];
@@ -944,6 +958,11 @@ void PPCustomShaders::Run(PPRenderState *renderstate, FString target)
 	{
 		if (shader->Desc->Target == target && shader->Desc->Enabled)
 		{
+			if (shader->Desc->Name.Compare("ColorGrade") == 0)
+			{
+				const auto setting = FindCVar("r_colorgrading", nullptr);
+				if (setting && !setting->GetGenericRep(CVAR_Bool).Bool) continue;
+			}
 			shader->Run(renderstate);
 		}
 	}

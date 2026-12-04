@@ -22,6 +22,11 @@
 **
 */
 
+#include <chrono>
+// HEADoom stutter probe (hc_hitchlog, vk_renderdevice.cpp): time spent creating things lazily in a frame
+extern double hc_probe[6];	// pipeline ms, pipelines, texture ms, textures, sound ms, sounds
+struct HC_ProbeScope { int i; std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+	HC_ProbeScope(int k) : i(k) {} ~HC_ProbeScope() { hc_probe[i] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); hc_probe[i + 1]++; } };
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -717,6 +722,8 @@ void SoundEngine::RestartChannel(FSoundChan *chan)
 sfxinfo_t *SoundEngine::LoadSound(sfxinfo_t *sfx)
 {
 	if (GSnd->IsNull()) return sfx;
+	if (sfx->data.isValid()) return sfx;
+	HC_ProbeScope probe(4);
 
 	while (!sfx->data.isValid())
 	{

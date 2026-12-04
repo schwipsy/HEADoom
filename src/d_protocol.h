@@ -162,6 +162,11 @@ enum EDemoCommand
 	DEM_READIED,		// 77
 	DEM_WEAPSELECT,		// 78 Byte: Slot
 	DEM_USEFLECHETTE,	// 79
+	DEM_SPLITJOIN,		// 80 Byte: pad, Byte: copy inventory, String: userinfo
+	DEM_SPLITCMD,		// 81 Byte: player, Int: buttons, 6 Shorts: pitch yaw roll forward side up
+	DEM_SPLITLEAVE,		// 82 Byte: player
+	DEM_SPLITWEAPON,	// 83 Byte: player, Byte: slot
+	DEM_SPLITNETEVENT,	// 84 Byte: player, String: name, 3 Ints: args, Byte: manual
 };
 
 // The following are implemented by cht_DoCheat in m_cheat.cpp

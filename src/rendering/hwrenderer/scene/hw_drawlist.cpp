@@ -780,6 +780,9 @@ HWSprite *HWDrawList::NewSprite()
 	return sprite;
 }
 
+bool HC_EffectRunAdd(HWDrawInfo *di, FRenderState &state, HWSprite *s);	// hw_sprites.cpp: batched effect sprites
+void HC_EffectRunFlush(HWDrawInfo *di, FRenderState &state);
+
 //==========================================================================
 //
 //
@@ -791,6 +794,7 @@ void HWDrawList::DoDraw(HWDrawInfo *di, FRenderState &state, bool translucent, i
 	{
 	case DrawType_FLAT:
 		{
+		HC_EffectRunFlush(di, state);	// HEADoom: pending effects first, in order
 			HWFlat * f= flats[drawitems[i].index];
 			RenderFlat.Clock();
 			f->DrawFlat(di, state, translucent);
@@ -800,6 +804,7 @@ void HWDrawList::DoDraw(HWDrawInfo *di, FRenderState &state, bool translucent, i
 
 	case DrawType_WALL:
 		{
+		HC_EffectRunFlush(di, state);
 			HWWall * w= walls[drawitems[i].index];
 			HWWallDispatcher dis(di);
 			RenderWall.Clock();
@@ -811,6 +816,7 @@ void HWDrawList::DoDraw(HWDrawInfo *di, FRenderState &state, bool translucent, i
 	case DrawType_SPRITE:
 		{
 			HWSprite * s= sprites[drawitems[i].index];
+			if (translucent && HC_EffectRunAdd(di, state, s)) break;	// HEADoom: drawn with the next effects like it (hw_sprites.cpp)
 			RenderSprite.Clock();
 			s->DrawSprite(di, state, translucent);
 			RenderSprite.Unclock();
@@ -830,6 +836,7 @@ void HWDrawList::Draw(HWDrawInfo *di, FRenderState &state, bool translucent)
 	{
 		DoDraw(di, state, translucent, i);
 	}
+	HC_EffectRunFlush(di, state);
 }
 
 //==========================================================================
@@ -942,6 +949,7 @@ void HWDrawList::DrawSorted(HWDrawInfo *di, FRenderState &state)
 	state.EnableClipDistance(1, true);
 	state.EnableClipDistance(2, true);
 	DrawSorted(di, state, sorted);
+	HC_EffectRunFlush(di, state);
 	state.EnableClipDistance(1, false);
 	state.EnableClipDistance(2, false);
 	state.ClearClipSplit();

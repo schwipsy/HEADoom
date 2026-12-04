@@ -184,6 +184,27 @@ class Actor : Thinker native
 	const DEFMORPHTICS = 40 * TICRATE;
 	const MELEEDELTA = 20;
 
+	// Segment against solid flagged actors, expanded by the climber's radius.
+	static bool BlocksClimb(Actor mover, Vector3 start, Vector2 end, double low, double high)
+	{
+		Vector2 delta = level.Vec2Diff(start.XY, end);
+		Vector2 half = delta * 0.5;
+		Vector2 mid = level.Vec2Offset(start.XY, half);
+		let it = BlockThingsIterator.CreateFromPos(mid.X, mid.Y, low, high - low,
+			max(abs(half.X), abs(half.Y)) + mover.Radius, false);
+		while (it.Next())
+		{
+			let obstacle = it.thing;
+			if (obstacle == mover || !obstacle.bSolid || !obstacle.bNotClimbable) continue;
+			if (obstacle.Pos.Z >= high || obstacle.Pos.Z + obstacle.Height <= low) continue;
+			double r = mover.Radius + obstacle.Radius;
+			Vector2 offset = level.Vec2Diff(mid, obstacle.Pos.XY);
+			if (abs(offset.X) >= abs(half.X) + r || abs(offset.Y) >= abs(half.Y) + r) continue;
+			if (abs(offset.X * half.Y - offset.Y * half.X) <= r * (abs(half.X) + abs(half.Y))) return true;
+		}
+		return false;
+	}
+
 	// flags are not defined here, the native fields for those get synthesized from the internal tables.
 
 	// for some comments on these fields, see their native representations in actor.h.
@@ -852,6 +873,7 @@ class Actor : Thinker native
 	native void ExplodeMissile(line lin = null, Actor target = null, bool onsky = false);
 	native void RestoreDamage();
 	native clearscope int SpawnHealth() const;
+	native clearscope double GetLodDistance() const;	// distance beyond which the renderer hides it (0 = never)
 	virtual clearscope int GetMaxHealth(bool withupgrades = false) const	// this only exists to make checks for player health easier so they can avoid the type check and just call this method.
 	{
 		return SpawnHealth();
@@ -1454,6 +1476,16 @@ class Actor : Thinker native
 	native bool A_AttachLightDef(Name lightid, Name lightdef);
 	native bool A_AttachLight(Name lightid, int type, Color lightcolor, int radius1, int radius2, int flags = 0, Vector3 ofs = (0,0,0), double param = 0, double spoti = 10, double spoto = 25, double spotp = 0, double intensity = 1.0);
 	native bool A_RemoveLight(Name lightid);
+	native clearscope int, int, double, double, double GetDefLight(int index) const;	// see a_dynlight.cpp; radius 0 = no light
+	native static void SetShadowLights(Array<double> data);	// HEADoom light shadows: x, y, z, radius per light (a_dynlight.cpp)
+	native static void SetFakeGlowObjects(Array<Object> glows);	// HEADoom: the glow behind each SetFakeGlows entry (same order), so sprites on it flicker with its light
+	native static void SetFakeGlows(Array<double> data);	// HEADoom floor glows for sprite lighting: x, y, z, radius, brightness, 0xRRGGBB per glow (hw_sprites.cpp)
+	// HEADoom wall glow: permanent, fullbright, additive, tinted, spread over the connected walls like blood (a_decals.cpp).
+	// Skipped when a decal in made is already on that wall; every decal made (spread copies too) is added to it.
+	native static int SprayLightDecal(Name decal, Vector3 pos, double partz, Line ln, int side, Color col, double alpha, double scale, Array<Object> made);
+	native static void ClearLightDecals(Name decal);	// removes every SprayLightDecal decal of that name
+	native static void LinkFakeLight(Object glow, Actor src, int idx, double baserad);	// HEADoom: glow follows that light's flicker (a_dynlight.cpp); null glow clears all, null src unlinks
+	native static void DestroyLightDecal(Object d);	// one decal (script cannot Destroy() a BaseDecal)
 
 	//================================================
 	//

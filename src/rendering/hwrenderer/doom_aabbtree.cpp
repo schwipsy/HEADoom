@@ -20,9 +20,55 @@
 
 using namespace hwrenderer;
 
+// HEADoom: height-aware light. Two-sided lines whose floors or ceilings differ (steps, cover, ledges, door frames), or
+// that can move (tagged sectors, line specials), go in the dynamic subtree with their opening heights. shadowmap.fp lets
+// light through the opening and shadows what is below the floor edge or above the ceiling edge; a shut opening (closed
+// door) is a wall. Heights are refreshed while a sector moves, so light spills in as a door opens.
+// gl_light_shadowmap_doors 0: old behaviour, two-sided lines never block (their openings are set wide open; any time).
+// shortcut: 3D floors do not block; a sky ceiling counts as open.
+int hc_lightdoorsgen;	// bumped on every change: lights relink (a_dynlight.cpp)
+CUSTOM_CVAR(Bool, gl_light_shadowmap_doors, true, CVAR_ARCHIVE) { hc_lightdoorsgen++; }
+static float HC_CeilZ(const sector_t *s, const DVector2 &p) { return s->GetTexture(sector_t::ceiling) == skyflatnum ? 1e6f : (float)s->ceilingplane.ZatPoint(p); }
+static bool HC_HeightLine(FLevelLocals *Level, const line_t &l)
+{
+	if (!l.backsector || l.frontsector == l.backsector || (l.sidedef[0] && (l.sidedef[0]->Flags & WALLF_POLYOBJ))) return false;
+	auto f = l.frontsector, b = l.backsector;
+	const bool canMove = l.special || Level->SectorHasTags(f) || Level->SectorHasTags(b);
+	auto closed = [&](const sector_t *s) { const DVector2 p = l.v1->fPos(); return s->ceilingplane.ZatPoint(p) <= s->floorplane.ZatPoint(p); };
+	if (!canMove && closed(f) && closed(b)) return false;	// inside solid mapper detail
+	if (canMove) return true;
+	for (auto *v : { l.v1, l.v2 })
+	{
+		const DVector2 p = v->fPos();
+		if (fabs(f->floorplane.ZatPoint(p) - b->floorplane.ZatPoint(p)) > 0.5 || fabs(HC_CeilZ(f, p) - HC_CeilZ(b, p)) > 0.5) return true;
+	}
+	return false;
+}
+static AABBTreeLine HC_TreeLine(const line_t &l)
+{
+	AABBTreeLine t;
+	t.x = (float)l.v1->fX();
+	t.y = (float)l.v1->fY();
+	t.dx = (float)l.v2->fX() - t.x;
+	t.dy = (float)l.v2->fY() - t.y;
+	const DVector2 p1 = l.v1->fPos(), p2 = l.v2->fPos();
+	auto f = l.frontsector, b = l.backsector;
+	if (b && b != f && !gl_light_shadowmap_doors) { t.ff1 = t.ff2 = t.bf1 = t.bf2 = -1e6f; t.fc1 = t.fc2 = t.bc1 = t.bc2 = 1e6f; return t; }	// off: always open
+	t.ff1 = (float)f->floorplane.ZatPoint(p1); t.ff2 = (float)f->floorplane.ZatPoint(p2);
+	t.fc1 = HC_CeilZ(f, p1); t.fc2 = HC_CeilZ(f, p2);
+	if (b && b != f)
+	{
+		t.bf1 = (float)b->floorplane.ZatPoint(p1); t.bf2 = (float)b->floorplane.ZatPoint(p2);
+		t.bc1 = HC_CeilZ(b, p1); t.bc2 = HC_CeilZ(b, p2);
+	}
+	else { t.bf1 = t.bf2 = 1e6f; t.bc1 = t.bc2 = -1e6f; }	// one-sided: never open
+	return t;
+}
+
 DoomLevelAABBTree::DoomLevelAABBTree(FLevelLocals *lev)
 {
 	Level = lev;
+	hc_lightdoorsgen++;	// lights linked before a savegame restored the sector heights relink once against them
 	// Calculate the center of all lines
 	TArray<FVector2> centroids;
 	for (unsigned int i = 0; i < Level->lines.Size(); i++)
@@ -39,7 +85,7 @@ DoomLevelAABBTree::DoomLevelAABBTree(FLevelLocals *lev)
 	int staticroot = nodes.Size() - 1;
 
 	dynamicStartNode = nodes.Size();
-	dynamicStartLine = treelines.Size();
+	dynamicStartLine = mapLines.Size();	// HEADoom: was treelines.Size() (still empty here = 0), so Update rebuilt every line each frame
 
 	// Create the dynamic subtree
 	if (GenerateTree(&centroids[0], true))
@@ -61,13 +107,7 @@ DoomLevelAABBTree::DoomLevelAABBTree(FLevelLocals *lev)
 	treelines.Resize(mapLines.Size());
 	for (unsigned int i = 0; i < mapLines.Size(); i++)
 	{
-		const auto &line = Level->lines[mapLines[i]];
-		auto &treeline = treelines[i];
-
-		treeline.x = (float)line.v1->fX();
-		treeline.y = (float)line.v1->fY();
-		treeline.dx = (float)line.v2->fX() - treeline.x;
-		treeline.dy = (float)line.v2->fY() - treeline.y;
+		treelines[i] = HC_TreeLine(Level->lines[mapLines[i]]);
 	}
 }
 
@@ -78,7 +118,15 @@ bool DoomLevelAABBTree::GenerateTree(const FVector2 *centroids, bool dynamicsubt
 	auto &maplines = Level->lines;
 	for (unsigned int i = 0; i < maplines.Size(); i++)
 	{
-		if (!maplines[i].backsector)
+		if (maplines[i].backsector)
+		{
+			if (dynamicsubtree && HC_HeightLine(Level, maplines[i]))
+			{
+				line_elements.Push(mapLines.Size());
+				mapLines.Push(i);
+			}
+		}
+		else
 		{
 			bool isPolyLine = maplines[i].sidedef[0] && (maplines[i].sidedef[0]->Flags & WALLF_POLYOBJ);
 			if (isPolyLine && dynamicsubtree)
@@ -109,16 +157,26 @@ bool DoomLevelAABBTree::GenerateTree(const FVector2 *centroids, bool dynamicsubt
 bool DoomLevelAABBTree::Update()
 {
 	bool modified = false;
+	static unsigned frame;	// two-sided lines: checked while a sector moves, else one in 16 per frame (staggered by index)
+	frame++;
 	for (unsigned int i = dynamicStartLine; i < mapLines.Size(); i++)
 	{
 		const auto &line = Level->lines[mapLines[i]];
 
-		AABBTreeLine treeline;
-		treeline.x = (float)line.v1->fX();
-		treeline.y = (float)line.v1->fY();
-		treeline.dx = (float)line.v2->fX() - treeline.x;
-		treeline.dy = (float)line.v2->fY() - treeline.y;
+		if (line.backsector)	// heights changed: its box stays (lines do not move), only the heights change
+		{
+			sector_t *f = line.frontsector, *b = line.backsector;
+			if (!f->floordata && !f->ceilingdata && !b->floordata && !b->ceilingdata && ((i + frame) & 15)) continue;
+			AABBTreeLine treeline = HC_TreeLine(line);
+			if (memcmp(&treelines[i], &treeline, sizeof(AABBTreeLine)))
+			{
+				treelines[i] = treeline;
+				modified = true;
+			}
+			continue;
+		}
 
+		AABBTreeLine treeline = HC_TreeLine(line);
 		if (memcmp(&treelines[i], &treeline, sizeof(AABBTreeLine)))
 		{
 			TArray<int> path = FindNodePath(i, nodes.Size() - 1);

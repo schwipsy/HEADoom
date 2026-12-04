@@ -70,10 +70,12 @@ CUSTOM_CVAR(Int, gl_shadowmap_quality, 512, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 	case 2<<6: // 128
 	case 2<<7: // 256
 	case 2<<8: // 512
-	case 2<<9: // 1024
+		break;
+	case 2<<9: // 1024	HEADoom: capped at 512
 	case 2<<10: // 2048
 	case 2<<11: // 4096
 	case 2<<12: // 8192
+		self = 512;
 		break;
 	default:
 		self = 128;

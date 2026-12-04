@@ -385,6 +385,7 @@ public:
 	int index;
 	float depth;
 	int vertexindex;
+	int surfaceDecalVertices = -1;
 
 	float topclip;
 	float bottomclip;
@@ -398,6 +399,7 @@ public:
 	float offx, offy;
 	float trans;
 	int dynlightindex;
+	float shadowK = 0, shadowDX = 0, shadowDY = 0, shadowLen = 0;	// HEADoom light shadows: blend 0-1, away-from-light direction, length
 
 	FGameTexture *texture;
 	AActor * actor;
@@ -466,8 +468,10 @@ extern const float LARGE_VALUE;
 struct FDynLightData;
 struct FDynamicLight;
 bool GetLight(FDynLightData& dld, int group, Plane& p, FDynamicLight* light, bool checkside);
-void AddLightToList(FDynLightData &dld, int group, FDynamicLight* light, bool forceAttenuate);
+void AddLightToList(FDynLightData &dld, int group, FDynamicLight* light, bool forceAttenuate, float weight = -1.f);
+float hw_LightRadiusScale(FDynamicLight* light, const DVector3& viewpos, int group);
 extern DVector3 hw_LightCullViewPos;
+bool hw_LightOccluded(FDynamicLight* light, const DVector3& viewpos);
 float hw_LightDistanceFade(FDynamicLight* light, const DVector3& viewpos, int group = -1);
 bool hw_LightShadowCulled(FDynamicLight* light, const DVector3& viewpos, int group = -1);
 void SetSplitPlanes(FRenderState& state, const secplane_t& top, const secplane_t& bottom);

@@ -24,6 +24,8 @@
 #include "hw_portal.h"
 #include "hw_renderstate.h"
 #include "hw_drawinfo.h"
+#include "playsim/mapthinkers/dsectoreffect.h"
+#include "playsim/mapthinkers/a_lights.h"
 #include "hwrenderer/postprocessing/hw_postprocess.h"
 #include "po_man.h"
 #include "models.h"
@@ -110,6 +112,19 @@ HWDrawInfo *HWDrawInfo::StartDrawInfo(FLevelLocals *lev, HWDrawInfo *parent, FRe
 {
 	HWDrawInfo *di = di_list.GetNew();
 	di->Level = lev;
+	if (parent && parent->Level == lev)
+		di->SteadySectorLights = parent->SteadySectorLights;
+	else
+	{
+		di->SteadySectorLights.Resize(lev->sectors.Size());
+		for (auto &light : di->SteadySectorLights) light = -1;
+		auto effects = lev->GetThinkerIterator<DLighting>(NAME_None, STAT_LIGHT);
+		while (auto effect = effects.Next())
+		{
+			const int light = effect->SteadyLight();
+			if (light >= 0) di->SteadySectorLights[effect->GetSector()->sectornum] = light;
+		}
+	}
 	di->StartScene(parentvp, uniforms);
 	return di;
 }
@@ -125,6 +140,20 @@ static Clipper staticClipper;		// Since all scenes are processed sequentially we
 static Clipper staticVClipper;		// Another clipper to clip vertically (used if (VPSF_ALLOWOUTOFBOUNDS & camera->viewpos->Flags)).
 static Clipper staticRClipper;		// Another clipper for radar (doesn't actually clip. Changes SSECMF_DRAWN setting).
 static HWDrawInfo * gl_drawinfo;	// This is a linked list of all active DrawInfos and needed to free the memory arena after the last one goes out of scope.
+
+void HC_DrawGlowSprites(HWDrawInfo *di, FRenderState &state, HWDrawList &list);
+void HC_DrawOpaqueEffects(HWDrawInfo *di, FRenderState &state, HWDrawList &list);	// hw_sprites.cpp
+void HC_DrawShadows(HWDrawInfo *di, FRenderState &state, HWDrawList &list);	// hw_sprites.cpp
+
+int HWDrawInfo::SteadyLight(const sector_t *sector, bool sprite) const
+{
+	const int stable = SteadySectorLights[sector->sectornum];
+	if (!sprite) return stable < 0 ? sector->lightlevel : stable;
+	if (stable < 0) return sector->GetSpriteLight();
+	const int plane = sector->GetTexture(sector_t::ceiling) == skyflatnum ? sector_t::ceiling : sector_t::floor;
+	const int offset = sector->GetPlaneLight(plane);
+	return sector->GetFlags(plane) & PLANEF_ABSLIGHTING ? offset : sector_t::ClampLight(stable + offset);
+}
 
 void HWDrawInfo::StartScene(FRenderViewpoint &parentvp, HWViewpointUniforms *uniforms)
 {
@@ -170,6 +199,15 @@ void HWDrawInfo::StartScene(FRenderViewpoint &parentvp, HWViewpointUniforms *uni
 		VPUniforms.mShadowmapFilter = gl_shadowmap_filter;
 		VPUniforms.mLightBlendMode = (level.info ? (int)level.info->lightblendmode : 0);
 		VPUniforms.mThickFogDistance = Level->thickfogdistance;
+		{
+			extern DVector3 HC_SunDirection(FLevelLocals *, bool);
+			EXTERN_CVAR(Float, hc_normalsun)
+			EXTERN_CVAR(Bool, hc_autolighting)
+			const auto sun = HC_SunDirection(Level, true);	// map x, y, z -> GL x, z, y
+			VPUniforms.mHCSun = { float(sun.X), float(sun.Z), float(sun.Y), hc_autolighting ? clamp(float(hc_normalsun), 0.f, 2.f) : 0.f };
+			const auto in = HC_SunDirection(Level, false);	// walls and flats outside sky sectors
+			VPUniforms.mHCSunIn = { float(in.X), float(in.Z), float(in.Y), 0.f };
+		}
 		VPUniforms.mThickFogMultiplier = Level->thickfogmultiplier;
 	}
 	mClipper->SetViewpoint(Viewpoint);
@@ -250,6 +288,7 @@ void HWDrawInfo::ClearBuffers()
 
 	Decals[0].Clear();
 	Decals[1].Clear();
+	Decals[2].Clear();
 
 	mClipPortal = nullptr;
 	mCurrentPortal = nullptr;
@@ -454,10 +493,11 @@ HWPortal * HWDrawInfo::FindPortal(const void * src)
 //
 //-----------------------------------------------------------------------------
 
-HWDecal *HWDrawInfo::AddDecal(bool onmirror)
+HWDecal *HWDrawInfo::AddDecal(bool onmirror, bool holeOverlay)
 {
 	auto decal = (HWDecal*)RenderDataAllocator.Alloc(sizeof(HWDecal));
-	Decals[onmirror ? 1 : 0].Push(decal);
+	const int list = onmirror ? 1 : (holeOverlay ? 2 : 0);
+	Decals[list].Push(decal);
 	return decal;
 }
 
@@ -582,18 +622,48 @@ void HWDrawInfo::RenderScene(FRenderState &state)
 //
 //-----------------------------------------------------------------------------
 
+void HC_DrawGlowDecals(HWDrawInfo *di, FRenderState &state);	// hw_decal.cpp
+
 void HWDrawInfo::RenderTranslucent(FRenderState &state)
 {
 	RenderAll.Clock();
+
+	// HEADoom: SSAO is already done (DrawScene), so the translucent pass draws to the color buffer only. Nothing here
+	// feeds SSAO, and fog boundaries and fake-light glows no longer switch the normal/fog buffers off and on for each
+	// one, which ended and restarted the Vulkan render pass every time. Restored after, for the next portal's opaque pass.
+	const bool gbuffer = state.GetPassType() == GBUFFER_PASS;
+	if (gbuffer)
+	{
+		state.SetPassType(NORMAL_PASS);
+		state.EnableDrawBuffers(1);
+	}
+	HC_DrawGlowDecals(this, state);
+	DrawDecals(state, Decals[2]);
 
 	// final pass: translucent stuff
 	state.AlphaFunc(Alpha_GEqual, gl_mask_sprite_threshold);
 	state.SetRenderStyle(STYLE_Translucent);
 
 	state.EnableBrightmap(true);
+	// HEADoom: the floor/ceiling glows (AddSprite), one after another: no style or texture switch between them.
+	// Before the fog boundaries, which fog what is behind them.
+	if (drawlists[GLDL_GLOWS].Size() > 0)
+	{
+		state.SetDepthMask(false);
+		HC_DrawGlowSprites(this, state, drawlists[GLDL_GLOWS]);	// batched (hw_sprites.cpp); was drawlists[GLDL_GLOWS].Draw(this, state, true)
+		state.SetDepthMask(true);
+		state.AlphaFunc(Alpha_GEqual, gl_mask_sprite_threshold);
+		state.SetRenderStyle(STYLE_Translucent);
+	}
 	drawlists[GLDL_TRANSLUCENTBORDER].Draw(this, state, true);
 	state.SetDepthMask(false);
 
+	// Keep plane blood under the marks and both under sorted smoke and explosion sprites.
+	drawlists[GLDL_SURFACEBLOOD].Draw(this, state, true);
+	drawlists[GLDL_SURFACEMARKS].Draw(this, state, true);
+
+	HC_DrawOpaqueEffects(this, state, drawlists[GLDL_TRANSLUCENT]);	// HEADoom: opaque debris/casings, batched (hw_sprites.cpp)
+	HC_DrawShadows(this, state, drawlists[GLDL_TRANSLUCENT]);	// HEADoom: sprite shadows, overlaps not darker (hw_sprites.cpp)
 	drawlists[GLDL_TRANSLUCENT].DrawSorted(this, state);
 	state.EnableBrightmap(false);
 
@@ -601,6 +671,11 @@ void HWDrawInfo::RenderTranslucent(FRenderState &state)
 	state.AlphaFunc(Alpha_GEqual, 0.5f);
 	state.SetDepthMask(true);
 
+	if (gbuffer)
+	{
+		state.SetPassType(GBUFFER_PASS);
+		state.EnableDrawBuffers(state.GetPassDrawBufferCount());
+	}
 	RenderAll.Unclock();
 }
 

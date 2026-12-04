@@ -220,9 +220,12 @@ static bool MirrorInRange(const seg_t *seg, const DVector3 &viewpos)
 	return (a + ab * t - p).LengthSquared() <= maxdist * maxdist;
 }
 
+bool HC_OutdoorSector(const sector_t *sector);
+
 void HWWall::RenderTexturedWall(HWWallDispatcher*di, FRenderState &state, int rflags)
 {
 	int tmode = state.GetTextureMode();
+	if (HC_OutdoorSector(frontsector)) state.SetTextureMode(tmode | 0x400000);	// normal-map sun: sky direction (material_normal.fp)
 	int rel = rellight + getExtraLight();
 
 	if (flags & HWWall::HWF_GLOW)
@@ -231,7 +234,7 @@ void HWWall::RenderTexturedWall(HWWallDispatcher*di, FRenderState &state, int rf
 		state.SetGlowParams(topglowcolor, bottomglowcolor);
 		SetGlowPlanes(state, frontsector->ceilingplane, frontsector->floorplane);
 	}
-	state.SetMaterial(texture, UF_Texture, 0, flags & 3, NO_TRANSLATION, -1);
+	state.SetMaterial(texture, UF_Texture, CTF_MapScale | CTF_AutoNormal, flags & 3, NO_TRANSLATION, -1);
 #ifdef NPOT_EMULATION
 	// Test code, could be reactivated as a compatibility option in the unlikely event that some old vanilla map eve needs it.
 	if (hw_npottest)
@@ -261,7 +264,9 @@ void HWWall::RenderTexturedWall(HWWallDispatcher*di, FRenderState &state, int rf
 	if (type != RENDERWALL_COLOR && seg->sidedef != nullptr)
 	{
 		auto side = seg->sidedef;
-		if (seg->sidedef->Flags & WALLF_EXTCOLOR) // this block incurs a costly cache miss, so only process if needed.
+		if ((seg->sidedef->Flags & WALLF_EXTCOLOR)
+			|| frontsector->HCAutoSpecialColors[sector_t::walltop].a
+			|| frontsector->HCAutoSpecialColors[sector_t::wallbottom].a) // this block incurs a costly cache miss, so only process if needed.
 		{
 
 			auto tierndx = renderwalltotier[type];
@@ -1054,7 +1059,7 @@ bool HWWall::DoHorizon(HWWallDispatcher *di, seg_t * seg,sector_t * fs, vertex_t
 				hi.plane.GetFromSector(fs, sector_t::ceiling);
 				hi.lightlevel = RescaleLightLevel(fs->GetCeilingLight());
 				hi.colormap = fs->Colormap;
-				hi.specialcolor = fs->SpecialColors[sector_t::ceiling];
+				hi.specialcolor = fs->GetRenderSpecialColor(sector_t::ceiling);
 
 				if (fs->e->XFloor.ffloors.Size())
 				{
@@ -1083,7 +1088,7 @@ bool HWWall::DoHorizon(HWWallDispatcher *di, seg_t * seg,sector_t * fs, vertex_t
 				hi.plane.GetFromSector(fs, sector_t::floor);
 				hi.lightlevel = RescaleLightLevel(fs->GetFloorLight());
 				hi.colormap = fs->Colormap;
-				hi.specialcolor = fs->SpecialColors[sector_t::floor];
+				hi.specialcolor = fs->GetRenderSpecialColor(sector_t::floor);
 
 				if (fs->e->XFloor.ffloors.Size())
 				{

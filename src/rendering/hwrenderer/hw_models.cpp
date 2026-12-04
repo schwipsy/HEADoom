@@ -32,6 +32,9 @@
 #include "hwrenderer/scene/hw_portal.h"
 #include "hw_bonebuffer.h"
 #include "hw_models.h"
+#include "c_cvars.h"
+
+EXTERN_CVAR(Bool, hc_autonormal_models)
 
 CVAR(Bool, gl_light_models, true, CVAR_ARCHIVE)
 
@@ -56,6 +59,7 @@ void FHWModelRenderer::BeginDrawModel(FRenderStyle style, int smf_flags, const V
 	}
 
 	state.mModelMatrix = objectToWorldMatrix;
+	if (hcShadow) { state.mModelMatrix = hcFlat; state.mModelMatrix.multMatrix(objectToWorldMatrix); state.SetCulling(Cull_None); }
 	state.EnableModelMatrix(true);
 }
 
@@ -109,8 +113,9 @@ void FHWModelRenderer::SetInterpolation(double inter)
 
 void FHWModelRenderer::SetMaterial(FGameTexture *skin, bool clampNoFilter, FTranslationID translation)
 {
+	if (hcShadow) { state.EnableTexture(false); state.SetLightIndex(-1); return; }	// flat black: no skin, no model shaders
 	if (drawingHUDModel && skin != nullptr) skin->KeepFullSize();
-	state.SetMaterial(skin, UF_Skin, 0, clampNoFilter ? CLAMP_NOFILTER : CLAMP_NONE, translation, -1);
+	state.SetMaterial(skin, UF_Skin, drawingHUDModel ? 0 : CTF_MapScale | (hc_autonormal_models ? CTF_AutoNormal : 0), clampNoFilter ? CLAMP_NOFILTER : CLAMP_NONE, translation, -1);
 	state.SetLightIndex(modellightindex);
 }
 

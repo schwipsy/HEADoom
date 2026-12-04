@@ -1265,21 +1265,54 @@ CUSTOM_CVAR(Float, maxviewpitch, 90.f, CVAR_ARCHIVE | CVAR_SERVERINFO)
 //
 //==========================================================================
 
+EXTERN_CVAR(Int, splitscreen_players)
+
+HCSplitGraphics hcSplitGraphics;
+
+void R_SetupSplitGraphics()
+{
+	static auto *splitopt = FindCVar("hc_splitopt", nullptr);
+	static auto *mode = FindCVar("hc_shadows_mode", nullptr);
+	static auto *player = FindCVar("hc_shadows_player", nullptr);
+	auto &settings = hcSplitGraphics;
+	settings.ExtraPlayers = !splitopt || splitopt->GetGenericRep(CVAR_Bool).Bool
+		? max(0, int(splitscreen_players) - 1) : 0;
+	const int savedMode = mode ? min(2, mode->GetGenericRep(CVAR_Int).Int) : 2;	// 3 (old Complex+) = Complex
+	settings.ShadowMode = settings.ExtraPlayers > 0 ? max(0, savedMode - settings.ExtraPlayers) : savedMode;
+	settings.PlayerShadows = !player || player->GetGenericRep(CVAR_Bool).Bool;
+	settings.ActorShadows = r_actorspriteshadow;
+}
+
+CVAR(Float, hc_shadow_maxsize, 160.f, CVAR_ARCHIVE)
+
 bool R_ShouldDrawSpriteShadow(AActor *thing)
 {
 	int rf = thing->renderflags;
 	// for wall and flat sprites the shadow math does not work so these must be unconditionally skipped.
 	if (rf & (RF_FLATSPRITE | RF_WALLSPRITE)) return false;
+	// HEADoom: every thing casts a shadow unless +NOSHADOW (RF_NOSPRITESHADOW), radius under 8 never.
+	const int mode = hcSplitGraphics.ShadowMode;
+	if (mode <= 0 || thing->radius < 8 || (rf & RF_NOSPRITESHADOW)) return false;
+	if (hc_shadow_maxsize > 0 && max(thing->Height, 2 * thing->radius) > hc_shadow_maxsize) return false;
+	if (thing->player) return mode >= 2 && hcSplitGraphics.PlayerShadows;
+	if (thing->flags5 & MF5_NOINTERACTION) return !!(rf & RF_CASTSPRITESHADOW);	// effects (debris, casings, glows) opt in only
+	if (thing->flags & MF_SPAWNCEILING) return false;	// hangs from the ceiling
+	if (!(thing->flags3 & MF3_ISMONSTER))	// light emitters (lamps, torches); monsters keep it while their muzzle light shows
+	{
+		if ((thing->flags & MF_NOGRAVITY) && thing->Top() >= thing->ceilingz - 1) return false;	// stuck to the ceiling
+		if (thing->Vel.LengthSquared() > 900.)	// fast light carriers (projectiles): no shadow; still lamps keep it (speed as fastmoving in a_dynlight.cpp)
+			for (auto l : thing->AttachedLights) if (l && l->IsActive()) return false;
+	}
 
 	bool doit = false;
-	switch (r_actorspriteshadow)
+	switch (hcSplitGraphics.ActorShadows)
 	{
 	case 1:
 		doit = (rf & RF_CASTSPRITESHADOW);
 		break;
 
 	case 2:
-		doit = (rf & RF_CASTSPRITESHADOW) || (!(rf & RF_NOSPRITESHADOW) && ((thing->flags3 & MF3_ISMONSTER) || thing->player != nullptr));
+		doit = true;	// HEADoom: every thing (opt-outs checked above); was monsters and players only
 		break;
 
 	default:

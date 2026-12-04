@@ -244,7 +244,8 @@ FString ProcessShaderError(const char * shaderError, TArray<FString> &filenames_
 				cur++;
 				state_start = cur;
 			}
-			else if((state == READING_LINE_COLON && err[cur] == ':') || (state == READING_LINE_PARENTHESES && err[cur] == ')'))
+			else if(lump_num > 0 && lump_num <= filenames_for_error.Size() &&
+				((state == READING_LINE_COLON && err[cur] == ':') || (state == READING_LINE_PARENTHESES && err[cur] == ')')))
 			{
 				FString line_num_str = err.Mid(state_start, cur - state_start);
 
@@ -310,6 +311,8 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 
 			vec4 uCameraPos;
 			vec4 uClipLine;
+			vec4 uHCSun;
+			vec4 uHCSunIn;
 
 			float uGlobVis;			// uGlobVis = R_GetGlobVis(r_visibility) / 32.0
 			int uPalLightLevels;
@@ -332,6 +335,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 		uniform vec4 uObjectColor;
 		uniform vec4 uObjectColor2;
 		uniform vec4 uDynLightColor;
+		uniform vec4 uNpotEmulation;
 		uniform vec4 uAddColor;
 		uniform vec4 uTextureBlendColor;
 		uniform vec4 uTextureModulateColor;
@@ -455,7 +459,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 #endif // __APPLE__
 
 #ifdef NPOT_EMULATION
-	i_data += "#define NPOT_EMULATION\nuniform vec2 uNpotEmulation;\n";
+	i_data += "#define NPOT_EMULATION\n";
 #endif
 
 	int vp_lump = fileSystem.CheckNumForFullName(vert_prog_lump, 0);
@@ -682,7 +686,8 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 		if(errored)
 		{
 			// only print message if there's an error.
-			I_Error("Errors Compiliong Shader '%s':\n%s\n", name, error.GetChars());
+			Printf(PRINT_LOG, "Errors Compiling Shader '%s':\n%s\n", name, error.GetChars());
+			I_Error("Errors Compiling Shader '%s':\n%s\n", name, error.GetChars());
 		}
 
 		glAttachShader(hShader, hVertProg);
@@ -703,6 +708,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 				error << "Linking:\n" << buffer.Data() << "\n";
 			}
 
+			Printf(PRINT_LOG, "Errors Linking Shader '%s':\n%s\n", name, error.GetChars());
 			I_Error("Errors Linking Shader '%s':\n%s\n", name, error.GetChars());
 		}
 		else if (glProgramBinary && IsShaderCacheActive())
@@ -741,9 +747,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 	muSplitBottomPlane.Init(hShader, "uSplitBottomPlane");
 	muSplitTopPlane.Init(hShader, "uSplitTopPlane");
 	muDetailParms.Init(hShader, "uDetailParms");
-#ifdef NPOT_EMULATION
 	muNpotEmulation.Init(hShader, "uNpotEmulation");
-#endif
 	muInterpolationFactor.Init(hShader, "uInterpolationFactor");
 	muAlphaThreshold.Init(hShader, "uAlphaThreshold");
 	muSpecularMaterial.Init(hShader, "uSpecularMaterial");

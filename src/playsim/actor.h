@@ -441,6 +441,11 @@ enum ActorFlag9
 	MF9_NOAUTOOFFSKULLFLY		= 0x00000100,	// Don't automatically disable MF_SKULLFLY if velocity is 0.
 	MF9_CUSTOMLOD				= 0x00000200,	// Hardware renderer: use the DistanceCheck cvar instead of the automatic size-based cull distance.
 	MF9_IGNORECULLING			= 0x00000400,	// Hardware renderer: never hidden by the occlusion test or the automatic cull distance.
+	MF9_BULLETPENETRATION		= 0x00000800,	// Hitscans and traces take it damage but pass through it.
+	MF9_DONTSLEEP				= 0x00001000,	// Never put to sleep by the dormancy handler.
+	MF9_NOPERFORMANCETICK		= 0x00002000,	// Keeps full tick rate and detail at any distance (no dormancy or distance-based tick scaling).
+	MF9_NOTCLIMBABLE			= 0x00008000,
+	MF9_ALWAYSBLOB				= 0x00004000,	// HEADoom: its shadow is always the round blob (hw_sprites.cpp), never the sprite or model shadow.
 };
 
 // --- mobj.renderflags ---
@@ -1167,7 +1172,7 @@ public:
 	uint32_t			RenderRequired;		// current renderer must have this feature set
 	uint32_t			RenderHidden;		// current renderer must *not* have any of these features
 
-	bool				NoLocalRender;		// DO NOT EXPORT THIS! This is a way to disable rendering such that the playsim cannot access it.
+	uint64_t			NoLocalRender;		// DO NOT EXPORT THIS! Bit per player whose view does not draw this (local pickups); the playsim cannot access it.
 	ActorRenderFlags	renderflags;		// Different rendering flags
 	ActorRenderFlags2	renderflags2;		// More rendering flags...
 	ActorFlags		flags;

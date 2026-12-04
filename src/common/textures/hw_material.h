@@ -40,6 +40,7 @@ class FMaterial
 {
 	private:
 	TArray<MaterialLayerInfo> mTextureLayers; // the only layers allowed to scale are the brightmap and the glowmap.
+	RefCountedPtr<FTexture> mGeneratedNormal;
 	int mShaderIndex;
 	int mLayerFlags = 0;
 	int mScaleFlags;
@@ -51,6 +52,7 @@ public:
 
 	FMaterial(FGameTexture *tex, int scaleflags);
 	virtual ~FMaterial();
+	FTexture* GetGeneratedNormal() const { return mGeneratedNormal.get(); }
 	int GetLayerFlags() const { return mLayerFlags; }
 	int GetShaderIndex() const { return mShaderIndex; }
 	int GetScaleFlags() const { return mScaleFlags; }

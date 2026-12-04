@@ -105,6 +105,22 @@ typedef TMap<FName, int> FDialogueMap;				// maps actor class names to dialogue 
 typedef TMap<int, FUDMFKeys> FUDMFKeyMap;
 class DIntermissionController;
 
+struct HCAutoSectorLight
+{
+	unsigned Sector;
+	int16_t Lift;	// signed: low or narrow rooms darken
+	uint8_t Cool;
+	PalEntry Color, Fade;
+	uint8_t FogDensity;
+	int8_t FloorLift;	// small rooms and overhangs: the floor only
+};
+
+struct AutoReverbGeometry
+{
+	float Area, Width, Aspect, Height, Openness;
+	bool Valid, Sky;
+};
+
 struct FLevelLocals
 {
 	void *level;
@@ -504,6 +520,8 @@ public:
 	node_t *headgamenode;
 	TArray<uint8_t> rejectmatrix;
 	TArray<zone_t>	Zones;
+	TArray<AutoReverbGeometry> AutoReverb;
+	TArray<HCAutoSectorLight> AutoSectorLights;
 	TArray<FPolyObj> Polyobjects;
 
 	TArray<FSectorPortal> sectorPortals;
@@ -754,6 +772,8 @@ public:
 	bool		HasHeightSecs;			// true if some Transfer_Heights effects are present in the map. If this is false, some checks in the renderer can be shortcut.
 	bool		HasDynamicLights;		// Another render optimization for maps with no lights at all.
 	int		frozenstate;
+	double	fxscale = 0, fxacc = 0;	// particle / VisualThinker time scale (bullet time), set by script; 0 = not set = normal
+	double	FXScale() const { return fxscale > 0 ? fxscale : 1.0; }
 
 	double		teamdamage;
 

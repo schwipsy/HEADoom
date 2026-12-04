@@ -158,7 +158,7 @@ static int CallStateChain (AActor *self, AActor *actor, FState *state)
 
 				if (state->ActionFunc->DefaultArgs.Size() > 0)
 				{
-					auto defs = state->ActionFunc->DefaultArgs;
+					const auto &defs = state->ActionFunc->DefaultArgs;	// HEADoom: reference, was an array copy per call
 					auto index = actionParams.Reserve(defs.Size());
 					for (unsigned i = 0; i < defs.Size(); i++)
 					{

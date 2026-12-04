@@ -261,8 +261,26 @@ void DNetworkBuffer::Serialize(FSerializer& arc)
 	}
 }
 
+// HEADoom: EventHandler.Find / StaticEventHandler.Find walked the whole handler list on every call, and scripts call
+// them every tic (MAPLIGHT: 1.1% of the game thread). Results are cached per manager and class. Any change to a handler
+// list (register, unregister, destroy, shutdown, save load) bumps HC_HandlerGen, which empties the cache. Same result.
+static int HC_HandlerGen;
+static struct { EventManager *mgr; PClass *type; DStaticEventHandler *handler; int gen; } HC_FindCache[64];
+
+static DStaticEventHandler *HC_FindHandler(EventManager *mgr, PClass *t)
+{
+	auto &e = HC_FindCache[(((uintptr_t)t >> 4) ^ ((uintptr_t)mgr >> 4)) & 63];
+	if (e.gen == HC_HandlerGen && e.mgr == mgr && e.type == t) return e.handler;
+	DStaticEventHandler *found = nullptr;
+	for (DStaticEventHandler* handler = mgr->FirstEventHandler; handler; handler = handler->next)
+		if (handler->GetClass() == t) { found = handler; break; } // check precise class
+	e.mgr = mgr; e.type = t; e.handler = found; e.gen = HC_HandlerGen;
+	return found;
+}
+
 void EventManager::CallOnRegister()
 {
+	HC_HandlerGen++;	// a save load sets the list directly (p_saveg.cpp)
 	for (DStaticEventHandler* handler = FirstEventHandler; handler; handler = handler->next)
 	{
 		handler->OnRegister();
@@ -271,6 +289,7 @@ void EventManager::CallOnRegister()
 
 bool EventManager::RegisterHandler(DStaticEventHandler* handler)
 {
+	HC_HandlerGen++;
 	if (handler == nullptr || handler->ObjectFlags & OF_EuthanizeMe)
 		return false;
 	if (CheckHandler(handler))
@@ -340,6 +359,7 @@ bool EventManager::RegisterHandler(DStaticEventHandler* handler)
 
 bool EventManager::UnregisterHandler(DStaticEventHandler *handler, bool destroying)
 {
+	HC_HandlerGen++;
 	if (handler == nullptr || handler->ObjectFlags & OF_EuthanizeMe)
 		return false;
 	if (!CheckHandler(handler))
@@ -631,6 +651,7 @@ void EventManager::InitStaticHandlers(FLevelLocals *l, bool map)
 
 void EventManager::Shutdown()
 {
+	HC_HandlerGen++;
 	// delete handlers.
 	TArray<DStaticEventHandler *> list;
 	for (DStaticEventHandler* handler = LastEventHandler; handler; handler = handler->prev)
@@ -642,6 +663,7 @@ void EventManager::Shutdown()
 		handler->Destroy();
 	}
 	FirstEventHandler = LastEventHandler = nullptr;
+	HC_HandlerGen++;
 }
 
 #define DEFINE_EVENT_LOOPER(name, play) void EventManager::name() \
@@ -1697,10 +1719,7 @@ DEFINE_ACTION_FUNCTION(DEventHandler, Find)
 {
 	PARAM_PROLOGUE;
 	PARAM_CLASS(t, DStaticEventHandler);
-	for (DStaticEventHandler* handler = currentVMLevel->localEventManager->FirstEventHandler; handler; handler = handler->next)
-		if (handler->GetClass() == t) // check precise class
-			ACTION_RETURN_OBJECT(handler);
-	ACTION_RETURN_OBJECT(nullptr);
+	ACTION_RETURN_OBJECT(HC_FindHandler(currentVMLevel->localEventManager, t));
 }
 
 // we might later want to change this
@@ -1708,10 +1727,7 @@ DEFINE_ACTION_FUNCTION(DStaticEventHandler, Find)
 {
 	PARAM_PROLOGUE;
 	PARAM_CLASS(t, DStaticEventHandler);
-	for (DStaticEventHandler* handler = staticEventManager.FirstEventHandler; handler; handler = handler->next)
-		if (handler->GetClass() == t) // check precise class
-			ACTION_RETURN_OBJECT(handler);
-	ACTION_RETURN_OBJECT(nullptr);
+	ACTION_RETURN_OBJECT(HC_FindHandler(&staticEventManager, t));
 }
 
 
@@ -1972,7 +1988,7 @@ void DStaticEventHandler::WorldThingDestroyed(AActor* actor)
 	IFVIRTUAL(DStaticEventHandler, WorldThingDestroyed)
 	{
 		// don't create excessive DObjects if not going to be processed anyway
-		if (isEmpty(func)) return;
+		if (isEmpty(func) || owner == nullptr) return;	// no owner yet while a save is being read
 		FWorldEvent e = owner->SetupWorldEvent();
 		e.Thing = actor;
 		VMValue params[2] = { (DStaticEventHandler*)this, &e };
@@ -2396,6 +2412,7 @@ void DStaticEventHandler::NewGame()
 //
 void DStaticEventHandler::OnDestroy()
 {
+	HC_HandlerGen++;
 	if (owner)
 		owner->UnregisterHandler(this, true);
 	Super::OnDestroy();

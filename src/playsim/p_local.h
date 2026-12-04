@@ -288,6 +288,7 @@ enum
 	FFCF_NOCEILING = 64,
 	FFCF_RESTRICTEDPORTAL = 128,	// current values in the iterator's return are through a restricted portal type (i.e. some features are blocked.)
 	FFCF_NODROPOFF = 256,			// Caller does not need a dropoff (saves some time when checking portals)
+	FFCF_PORTALDROPOFF = 512,		// Resolve linked floor portals for the movement dropoff check.
 };
 void	P_FindFloorCeiling (AActor *actor, int flags=0);
 

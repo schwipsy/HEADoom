@@ -138,9 +138,9 @@ CUSTOM_CVARD(Int, gl_texture_filter, 6, CVAR_ARCHIVE|CVAR_GLOBALCONFIG|CVAR_NOIN
 CVAR(Bool, gl_precache, true, CVAR_ARCHIVE)
 
 
-CUSTOM_CVAR(Int, gl_shadowmap_filter, 1, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+CUSTOM_CVAR(Int, gl_shadowmap_filter, 0, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)	// HEADoom: 0 Sharp, 1 Smooth, 3 Smoothest
 {
-	if (self < 0 || self > 8) self = 1;
+	if (self < 0 || self > 8) self = 0;
 }
 
 CVAR(Bool, gl_strict_gldefs_errors, false, CVAR_GLOBALCONFIG | CVAR_ARCHIVE)

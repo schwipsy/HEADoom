@@ -146,11 +146,6 @@ void P_LineOpening (FLineOpening &open, AActor *actor, const line_t *linedef, co
 
 		bool usefront;
 
-		// Store portal state to avoid registering false dropoffs.
-		open.lowfloorthroughportal = 0;
-		if (ff == LINEOPEN_MIN) open.lowfloorthroughportal |= 1;
-		if (bf == LINEOPEN_MIN) open.lowfloorthroughportal |= 2;
-
 		// [RH] fudge a bit for actors that are moving across lines
 		// bordering a slope/non-slope that meet on the floor. Note
 		// that imprecisions in the plane equation mean there is a
@@ -198,6 +193,15 @@ void P_LineOpening (FLineOpening &open, AActor *actor, const line_t *linedef, co
 				// If there's no lines in the lower sections we'd never get a usable value otherwise.
 				open.lowfloor = NextLowestFloorAt(front, pos.X, pos.Y, front->GetPortalPlaneZ(sector_t::floor) - EQUAL_EPSILON);
 			}
+		}
+		// For monsters that check drop-offs, resolve each open side after checking local 3D floors.
+		if ((flags & FFCF_PORTALDROPOFF) && !(flags & FFCF_NODROPOFF)
+			&& (ff == LINEOPEN_MIN || bf == LINEOPEN_MIN)
+			&& actor && !actor->player && (actor->flags3 & MF3_ISMONSTER)
+			&& !(actor->flags & (MF_DROPOFF | MF_FLOAT | MF_NOCLIP | MF_MISSILE)))
+		{
+			if (ff == LINEOPEN_MIN) open.lowfloorthroughportal |= 1;
+			if (bf == LINEOPEN_MIN) open.lowfloorthroughportal |= 2;
 		}
 		open.frontfloorplane = front->floorplane;
 		open.backfloorplane = back->floorplane;

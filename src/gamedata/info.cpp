@@ -132,7 +132,7 @@ void FState::CheckCallerType(AActor *self, AActor *stateowner)
 
 	if (ActionFunc->ImplicitArgs >= 1)
 	{
-		auto argtypes = ActionFunc->Proto->ArgumentTypes;
+		auto &argtypes = ActionFunc->Proto->ArgumentTypes;	// HEADoom: reference, was an array copy (malloc + free) per action call
 
 		CheckType(self, argtypes[0]);
 
@@ -176,7 +176,7 @@ bool FState::CallAction(AActor *self, AActor *stateowner, FStateParamInfo *info,
 
 			if (ActionFunc->DefaultArgs.Size() > 0)
 			{
-				auto defs = ActionFunc->DefaultArgs;
+				const auto &defs = ActionFunc->DefaultArgs;	// HEADoom: reference, was an array copy per action call
 				auto index = actionParams.Reserve(defs.Size());
 				for (unsigned i = 0; i < defs.Size(); i++)
 				{

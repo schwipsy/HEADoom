@@ -315,7 +315,7 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "Comments", "Thanks to id Software for creating DOOM and then releasing the source code. Thanks also to TeamTNT for creating BOOM, which ZDoom is partially based on. Includes code based on the Cajun Bot 0.97 by Martin Collberg."
-            VALUE "CompanyName", " "
+            VALUE "CompanyName", "devpetrichor"
             VALUE "FileDescription", "Headcutter " GIT_DESCRIPTION
             VALUE "FileVersion", RC_FILEVERSION2
             VALUE "InternalName", "Headcutter"

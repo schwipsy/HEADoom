@@ -809,6 +809,14 @@ void FKeyBindings::ArchiveBindings(FConfigFile *f, const char *matchcmd)
 //
 //=============================================================================
 
+// HEADoom: cheap first-letter check before stricmp (same answer, stricmp folds only A-Z here too). GetKeysForCommand
+// scans every key's bind and was among the top main-thread costs.
+static inline bool HC_FirstDiffers(const char *a, const char *b)
+{
+	auto lo = [](char c) { return (c >= 'A' && c <= 'Z') ? char(c + 32) : c; };
+	return lo(a[0]) != lo(b[0]);
+}
+
 int FKeyBindings::GetKeysForCommand (const char *cmd, int *first, int *second)
 {
 	int c, i;
@@ -822,7 +830,7 @@ int FKeyBindings::GetKeysForCommand (const char *cmd, int *first, int *second)
 
 	while (i < NUM_KEYS && c < 2)
 	{
-		if (stricmp (cmd, Binds[i].GetChars()) == 0)
+		if (!HC_FirstDiffers(cmd, Binds[i].GetChars()) && stricmp (cmd, Binds[i].GetChars()) == 0)
 		{
 			if (c++ == 0)
 				*first = i;
@@ -858,7 +866,7 @@ TArray<int> FKeyBindings::GetKeysForCommand (const char *cmd)
 
 	while (i < NUM_KEYS)
 	{
-		if (stricmp (cmd, Binds[i].GetChars()) == 0)
+		if (!HC_FirstDiffers(cmd, Binds[i].GetChars()) && stricmp (cmd, Binds[i].GetChars()) == 0)
 		{
 			result.Push(i);
 		}

@@ -119,6 +119,7 @@ CUSTOM_CVAR (Int, cl_maxdecals, 5000, CVAR_ARCHIVE|CVAR_NOINITCALL)
 		while (Level->ImpactDecalCount > self)
 		{
 			DThinker *thinker = Level->FirstThinker(STAT_AUTODECAL);
+			if (thinker == nullptr) thinker = Level->FirstClientSideThinker(STAT_AUTODECAL);
 			if (thinker != NULL)
 			{
 				thinker->Destroy();

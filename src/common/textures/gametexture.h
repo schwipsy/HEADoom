@@ -127,7 +127,7 @@ class FGameTexture
 	SpritePositioningInfo* spi = nullptr;
 
 	ISoftwareTexture* SoftwareTexture = nullptr;
-	FMaterial* Material[5] = {  };
+	FMaterial* Material[33] = {  };
 
 	// Material properties
 	FVector2 detailScale = { 1.f, 1.f };
@@ -359,7 +359,8 @@ public:
 	void CleanHardwareData(bool full = true);
 	void KeepFullSize();
 
-	void GetLayers(TArray<FTexture*>& layers)
+	void GetLayers(TArray<FTexture*>& layers);
+	void GetBaseLayers(TArray<FTexture*>& layers)
 	{
 		layers.Clear();
 		for (auto tex : { Base.get(), Brightmap.get() })

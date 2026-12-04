@@ -26,6 +26,9 @@
 #include "hw_renderstate.h"
 #include "skyboxtexture.h"
 
+CVAR(Float, hc_skyfade, 0.8f, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+CVAR(Float, hc_skyfade_start, 0.25f, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+
 //-----------------------------------------------------------------------------
 //
 //
@@ -54,6 +57,19 @@ void HWSkyPortal::DrawContents(HWDrawInfo *di, FRenderState &state)
 
 	di->SetupView(state, 0, 0, 0, !!(mState->MirrorFlag & 1), !!(mState->PlaneMirrorFlag & 1));
 
+	const float intensity = clamp<float>(hc_skyfade, 0.f, 1.f);
+	const float start = clamp<float>(hc_skyfade_start, 0.f, 1.f);
+	if (intensity > 0.f && start > 0.f)
+	{
+		// the sky's own sector first: the viewer's sector is often black indoors (fade only showed after walking outside)
+		PalEntry color = origin->fadecolor;
+		if ((color.d & 0xffffff) == 0 && vp.sector) color = vp.sector->Colormap.FadeColor;
+		if ((color.d & 0xffffff) == 0)
+			color = di->Level->outsidefog != 0xff000000 ? di->Level->outsidefog : di->Level->fadeto;
+
+		state.SetSkyFade(color, intensity, 1.f / start);
+	}
+
 	state.SetVertexBuffer(vertexBuffer);
 	auto skybox = origin->texture[0] ? dynamic_cast<FSkyBox*>(origin->texture[0]->GetTexture()) : nullptr;
 	if (skybox)
@@ -78,6 +94,9 @@ void HWSkyPortal::DrawContents(HWDrawInfo *di, FRenderState &state)
 			vertexBuffer->RenderDome(state, origin->texture[1], origin->x_offset[1], origin->y_offset, false, FSkyVertexBuffer::SKYMODE_SECONDLAYER, !!(di->Level->flags & LEVEL_FORCETILEDSKY));
 		}
 	}
+
+	if (intensity > 0.f && start > 0.f)
+		state.SetSkyFade(0, 0.f, 0.f);
 
 	if (di->Level->skyfog>0 && (origin->fadecolor & 0xffffff) != 0)
 	{

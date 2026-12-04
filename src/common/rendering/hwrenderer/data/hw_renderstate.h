@@ -19,6 +19,7 @@
 #include "vectors.h"
 #include "matrix.h"
 #include "hw_material.h"
+#include "c_cvars.h"
 #include "texmanip.h"
 #include "version.h"
 #include "i_interface.h"
@@ -220,6 +221,9 @@ struct StreamData
 	FVector4 padding1, padding2, padding3;
 };
 
+EXTERN_CVAR(Float, hc_autonormal_dist)
+EXTERN_CVAR(Float, hc_autonormal_specular)
+
 class FRenderState
 {
 protected:
@@ -401,7 +405,8 @@ public:
 		int f = mTextureModeFlags;
 		if (!mBrightmapEnabled) f &= ~(TEXF_Brightmap | TEXF_Glowmap);
 		if (mTextureClamp) f |= TEXF_ClampY;
-		return (mTextureMode == TM_NORMAL && tempTM == TM_OPAQUE ? TM_OPAQUE : mTextureMode) | f;
+		const int hcOutdoor = mTextureMode & 0x400000;	// HEADoom normal-map sun flag (hw_walls/hw_flats) keeps TM_OPAQUE working
+		return ((mTextureMode & ~0x400000) == TM_NORMAL && tempTM == TM_OPAQUE ? TM_OPAQUE | hcOutdoor : mTextureMode) | f;
 	}
 
 	void EnableTexture(bool on)
@@ -494,9 +499,9 @@ public:
 		mStreamData.uSplitBottomPlane = bp;
 	}
 
-	void SetDetailParms(float xscale, float yscale, float bias)
+	void SetDetailParms(float xscale, float yscale, float bias, float extra = 0)
 	{
-		mStreamData.uDetailParms = { xscale, yscale, bias, 0 };
+		mStreamData.uDetailParms = { xscale, yscale, bias, extra };
 	}
 
 	void SetDynLight(float r, float g, float b)
@@ -556,6 +561,14 @@ public:
 		mStreamData.uTextureBlendColor.SetFlt(blendColor[0], blendColor[1], blendColor[2], blendColor[3]);
 	}
 
+	// The sky disables distance fog, freeing its color and the spare NPOT components.
+	void SetSkyFade(PalEntry color, float intensity, float inverseStart)
+	{
+		mStreamData.uFogColor = intensity > 0.f ? color : mFogColor;
+		mStreamData.uNpotEmulation.Z = intensity;
+		mStreamData.uNpotEmulation.W = inverseStart;
+	}
+
 	void SetFog(PalEntry c, float d)
 	{
 		const float LOG2E = 1.442692f;	// = 1/log(2)
@@ -583,6 +596,8 @@ public:
 
 	void SetLightIndex(int index)
 	{
+		extern int lstat_indexchanges;
+		if (index != mLightIndex) lstat_indexchanges++;
 		mLightIndex = index;
 	}
 
@@ -635,7 +650,9 @@ private:
 		mMaterial.mChanged = true;
 		mTextureModeFlags = mat->GetLayerFlags();
 		auto scale = mat->GetDetailScale();
-		mStreamData.uDetailParms = { scale.X, scale.Y, 2, 0 };
+		mStreamData.uDetailParms = { scale.X, scale.Y,
+			mat->GetGeneratedNormal() ? clamp<float>(hc_autonormal_specular, 0.f, 10.f) : 2.f,
+			mat->GetGeneratedNormal() ? max(0.f, *hc_autonormal_dist) : 0.f };
 	}
 
 public:
