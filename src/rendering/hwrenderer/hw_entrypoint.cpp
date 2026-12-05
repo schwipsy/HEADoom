@@ -609,6 +609,10 @@ CVAR(Bool, hc_autotint_grime, true, CVAR_ARCHIVE)
 CVAR(Float, hc_autosmallfloor, 8.f, CVAR_ARCHIVE)
 CVAR(Float, hc_autostep, 1.f, CVAR_ARCHIVE)
 CVAR(Float, hc_autooverhang, 16.f, CVAR_ARCHIVE)
+// Bump faces turned from the light on generated normals: 0 full shadow, 1 as bright as the flat surface.
+CVAR(Float, hc_autonormal_shadowlift, .5f, CVAR_ARCHIVE)
+// Light levels taken off the space under solid 3D floors (their control sector's light, which the renderer uses there).
+CVAR(Float, hc_auto3dfloor_dark, 24.f, CVAR_ARCHIVE)
 CVAR(Float, hc_autosun, 12.f, CVAR_ARCHIVE)
 CVAR(Float, hc_autoskytint, .15f, CVAR_ARCHIVE)
 CVAR(Float, hc_autosun_color, .35f, CVAR_ARCHIVE)
@@ -651,6 +655,14 @@ static bool HC_IsSkySector(const sector_t &sector)
 }
 static TArray<uint8_t> hcOutdoor;
 static FLevelLocals *hcOutdoorLevel;
+// Normal-map relief flags for a wall or flat in this sector: sky direction outdoors (sky ceiling or Sector_Outside),
+// none indoors (hc_normalsun is outdoor-only).
+bool HC_OutdoorSector(const sector_t *sector);
+int HC_ReliefFlags(const sector_t *sector)
+{
+	return HC_OutdoorSector(sector) ? 0x400000 : 0x800000;
+}
+
 bool HC_OutdoorSector(const sector_t *sector)
 {
 	if (!sector) return false;
@@ -677,6 +689,13 @@ void HC_BakeSectorLighting(FLevelLocals *Level, const TArray<int> &lineMap)
 	hcOutdoorLevel = Level;
 	hcOutdoor.Resize(Level->sectors.Size());
 	for (auto &sector : Level->sectors) hcOutdoor[sector.Index()] = HC_IsSkySector(sector);
+	// 3D floor control sectors are not rooms: the renderer copies their light and color onto the space under the
+	// 3D floor in every sector that uses them, so anything baked into them lands on what is below it.
+	TArray<bool> controlSector(Level->sectors.Size(), true);
+	for (auto &b : controlSector) b = false;
+	for (auto &sector : Level->sectors)
+		for (const auto *rover : sector.e->XFloor.ffloors)
+			if (rover->model) controlSector[rover->model->Index()] = true;
 	if (!hc_autolighting)
 	{
 		Printf(GStrings.GetString("HC_AUTO_LIGHT_COUNTS"), Level->MapName.GetChars(), 0, 0, 0, 0.0);
@@ -684,6 +703,21 @@ void HC_BakeSectorLighting(FLevelLocals *Level, const TArray<int> &lineMap)
 	}
 	auto &sectors = Level->AutoSectorLights;
 	sectors.Clear();
+	// Under a solid 3D floor the renderer uses the control sector's light: darken it once per control sector.
+	if (const int under = int(lroundf(clamp(float(hc_auto3dfloor_dark), 0.f, 128.f))))
+	{
+		TArray<bool> shaded(Level->sectors.Size(), true);
+		for (auto &b : shaded) b = false;
+		for (auto &sector : Level->sectors)
+			for (const auto *rover : sector.e->XFloor.ffloors)
+				if (rover->model && (rover->flags & FF_EXISTS) && (rover->flags & FF_SOLID) && !(rover->flags & FF_NOSHADE)
+					&& rover->toplightlevel == &rover->model->lightlevel && !shaded[rover->model->Index()])
+				{
+					shaded[rover->model->Index()] = true;
+					sectors.Push(HCAutoSectorLight{unsigned(rover->model->Index()), int16_t(-under), 0,
+						PalEntry(255, 255, 255, 255), PalEntry(0u), 0, 0});
+				}
+	}
 	const float texture = hc_texturelight ? clamp(float(hc_texturelight_strength), 0.f, 10.f) : 0.f;
 	const float bleed = hc_lightbleed ? clamp(float(hc_lightbleed_strength), 0.f, 10.f) : 0.f;
 	const float daylight = hc_daylightspill ? clamp(float(hc_daylightspill_strength), 0.f, 10.f) : 0.f;
@@ -786,12 +820,14 @@ void HC_BakeSectorLighting(FLevelLocals *Level, const TArray<int> &lineMap)
 		sample.ColorAllowed = HC_CanTintSector(sector);
 		const auto ceiling = sector.GetTexture(sector_t::ceiling);
 		sample.Sky = hcOutdoor[sector.Index()];
-		sample.Static = !Level->SectorHasTags(&sector) && (!sector.special || (sector.special & 0xff) == Sector_Outside)
+		// Rooms holding 3D floors are tagged for them: that tag alone does not make the room change at run time.
+		const bool has3D = sector.e->XFloor.ffloors.Size() > 0;
+		sample.Static = (has3D || !Level->SectorHasTags(&sector)) && (!sector.special || (sector.special & 0xff) == Sector_Outside)
 			&& !sector.floordata && !sector.ceilingdata && !sector.lightingdata
 			&& !sector.heightsec && !sector.HasLightmaps
 			&& !sector.Portals[sector_t::floor] && sector.Portals[sector_t::ceiling] < 2
 			&& (ceiling != skyflatnum || !sector.GetPortal(sector_t::ceiling)->mSkybox)
-			&& !sector.e->XFloor.ffloors.Size();
+			&& !controlSector[sector.Index()];
 		for (auto *line : sector.Lines)
 		{
 			if (!sample.Static) break;
@@ -1148,6 +1184,54 @@ void HC_BakeSectorLighting(FLevelLocals *Level, const TArray<int> &lineMap)
 		}
 	};
 
+	// Wall brightness per room for the glow and wall gradient. Sectors joined by an open line at the same floor and
+	// ceiling height with the same floor texture are one room: they share the value, so a room split into sectors
+	// (3D floors, trim, lights) shades its walls alike. Only drawn wall parts count (no zero-height tiers).
+	TArray<double> wallSums(Level->sectors.Size(), true), wallLengths(Level->sectors.Size(), true);
+	TArray<int> roomOf(Level->sectors.Size(), true);
+	for (unsigned i = 0; i < roomOf.Size(); ++i) { roomOf[i] = int(i); wallSums[i] = wallLengths[i] = 0; }
+	const auto findRoom = [&](int i) { while (roomOf[i] != i) i = roomOf[i] = roomOf[roomOf[i]]; return i; };
+	for (auto &sector : Level->sectors)
+	{
+		for (const auto *line : sector.Lines)
+		{
+			const int face = line->frontsector == &sector ? 0 : 1;
+			const auto *side = line->sidedef[face];
+			if (!side) continue;
+			const auto *back = line->sidedef[1 - face] ? line->sidedef[1 - face]->sector : nullptr;
+			const auto mid = (line->v1->fPos() + line->v2->fPos()) * .5;
+			const double length = line->Delta().Length();
+			if (back && back != &sector && fabs(back->floorplane.ZatPoint(mid) - sector.floorplane.ZatPoint(mid)) < 1
+				&& fabs(back->ceilingplane.ZatPoint(mid) - sector.ceilingplane.ZatPoint(mid)) < 1
+				&& back->GetTexture(sector_t::floor) == sector.GetTexture(sector_t::floor))
+				roomOf[findRoom(sector.Index())] = findRoom(back->Index());
+			for (int part : {side_t::mid, side_t::top, side_t::bottom})
+			{
+				const auto tex = side->GetTexture(part);
+				if (!tex.isValid()) continue;
+				if (back && part == side_t::top && back->ceilingplane.ZatPoint(mid) >= sector.ceilingplane.ZatPoint(mid) - 1) continue;
+				if (back && part == side_t::bottom && back->floorplane.ZatPoint(mid) <= sector.floorplane.ZatPoint(mid) + 1) continue;
+				const auto c = average(tex);
+				wallSums[sector.Index()] += length * max(c.X, max(c.Y, c.Z));
+				wallLengths[sector.Index()] += length;
+				break;
+			}
+		}
+	}
+	TArray<double> roomSums(roomOf.Size(), true), roomLengths(roomOf.Size(), true);
+	for (unsigned i = 0; i < roomOf.Size(); ++i) roomSums[i] = roomLengths[i] = 0;
+	for (unsigned i = 0; i < roomOf.Size(); ++i)
+	{
+		const int r = findRoom(int(i));
+		roomSums[r] += wallSums[i];
+		roomLengths[r] += wallLengths[i];
+	}
+	const auto roomWallBright = [&](const sector_t &sector)
+	{
+		const int r = findRoom(sector.Index());
+		return roomLengths[r] > 0 ? float(roomSums[r] / roomLengths[r]) : .5f;
+	};
+
 	int textureCount = 0, bleedCount = 0, daylightCount = 0;
 	for (auto &sector : Level->sectors)
 	{
@@ -1174,22 +1258,7 @@ void HC_BakeSectorLighting(FLevelLocals *Level, const TArray<int> &lineMap)
 			// a darker one shades them (vertical gradient). The brightness gap sets the glow height.
 			const float roomHeight = float(sector.ceilingplane.ZatPoint(sector.centerspot) - sector.floorplane.ZatPoint(sector.centerspot));
 			const auto peakOf = [](const FVector3 &c) { return max(c.X, max(c.Y, c.Z)); };
-			double wallSum = 0, wallLength = 0;
-			for (const auto *line : sector.Lines)
-			{
-				const auto *side = line->sidedef[line->frontsector == &sector ? 0 : 1];
-				if (!side) continue;
-				for (int part : {side_t::mid, side_t::top, side_t::bottom})
-				{
-					const auto tex = side->GetTexture(part);
-					if (!tex.isValid()) continue;
-					const double length = line->Delta().Length();
-					wallSum += length * peakOf(average(tex));
-					wallLength += length;
-					break;
-				}
-			}
-			const float wallBright = wallLength > 0 ? float(wallSum / wallLength) : .5f;
+			const float wallBright = roomWallBright(sector);
 			// Trim strips (building ledges a few units wide) are not rooms: a glow there lights a whole facade.
 			double perimeter = 0;
 			for (const auto *line : sector.Lines) perimeter += line->Delta().Length();
@@ -1230,7 +1299,9 @@ void HC_BakeSectorLighting(FLevelLocals *Level, const TArray<int> &lineMap)
 				const auto vivid = emissive ? highlight * (1.f / max(peak, .01f)) : surface * (1.f / max(planeBright, .01f));
 				const auto glowColor = rgb(outdoor ? surface * (1.15f * max(1.f, glow))
 					: vivid * min(1.f, glow * (.35f + .65f * bright) * lightScale));
-				if (!textureGlow && !thinStrip && (outdoor || (glow && glowHeight && (gap > .02f || authoredColor))))
+				// A floor or ceiling whose color the map changed does not look like its texture: no automatic glow from it.
+				const bool planeColored = sector.SpecialColors[plane] != 0xffffffff;
+				if (!textureGlow && !thinStrip && !(planeColored && !authoredColor) && (outdoor || (glow && glowHeight && (gap > .02f || authoredColor))))
 				{
 					if (!authoredColor && !glowColor.isBlack())
 						sector.HCAutoGlowColors[plane] = glowColor;
@@ -1306,7 +1377,7 @@ void HC_BakeSectorLighting(FLevelLocals *Level, const TArray<int> &lineMap)
 			}
 			for (const auto *rover : sector.e->XFloor.ffloors)
 				if ((rover->flags & FF_EXISTS) && (rover->flags & FF_SOLID) && rover->bottom.plane
-					&& rover->bottom.plane->ZatPoint(sector.centerspot) > sector.floorplane.ZatPoint(sector.centerspot) + 16)
+					&& rover->bottom.plane->ZatPoint(sector.centerspot) > sector.floorplane.ZatPoint(sector.centerspot) + 64)
 					overhang = 1.f;
 			overhang *= overhangDark;
 		}

@@ -28,6 +28,9 @@ vec3 lightContribution(int i, vec3 normal, float specular)
 
 	vec3 lightdir = normalize(lightpos.xyz - pixelpos.xyz);
 	float dotprod = dot(normal, lightdir);
+	// HEADoom: hc_autonormal_shadowlift (uHCSunIn.w) pulls bump faces turned from the light toward the flat surface's shading.
+	if (dot(vWorldNormal.xyz, vWorldNormal.xyz) > 0.5)
+		dotprod = max(dotprod, mix(dotprod, dot(normalize(vWorldNormal.xyz), lightdir), uHCSunIn.w));
 	if (dotprod < -0.0001) return vec3(0.0);	// light hits from the backside. This can happen with full sector light lists and must be rejected for all cases. Note that this can cause precision issues.
 
 	float attenuation = clamp((lightpos.w - lightdistance) / lightpos.w, 0.0, 1.0);
@@ -64,13 +67,14 @@ vec3 ProcessMaterialLight(Material material, vec3 color)
 	vec4 dynlight = hcDynLight();
 	vec3 normal = material.Normal;
 
-	// HEADoom: the shadow sun lights the normal map's relief on top of the sector light (only where it differs from the surface).
-	// HEADoom: surface relief from the shadow light: sky direction in outdoor sectors (0x400000), indoor direction elsewhere.
-	// Only the difference from the flat surface counts, kept gentle so soft generated normals do not smear.
-	if (uHCSun.w > 0.0 && dot(vWorldNormal.xyz, vWorldNormal.xyz) > 0.5)
+	// HEADoom: surface relief from the shadow light: sky direction outdoors (0x400000), none under a map-colored
+	// ceiling (0x800000), the indoor direction elsewhere. The dark side is lifted by hc_autonormal_shadowlift (uHCSunIn.w).
+	if (uHCSun.w > 0.0 && (uTextureMode & 0x800000) == 0 && dot(vWorldNormal.xyz, vWorldNormal.xyz) > 0.5)
 	{
 		vec3 sunDir = (uTextureMode & 0x400000) != 0 ? uHCSun.xyz : uHCSunIn.xyz;
-		color *= clamp(1.0 + uHCSun.w * (dot(normal, sunDir) - dot(normalize(vWorldNormal.xyz), sunDir)), 0.8, 1.25);
+		float relief = 1.0 + uHCSun.w * (dot(normal, sunDir) - dot(normalize(vWorldNormal.xyz), sunDir));
+		if (relief < 1.0) relief = mix(relief, 1.0, uHCSunIn.w);
+		color *= clamp(relief, 0.8, 1.25);
 	}
 
 	if (uLightIndex >= 0)

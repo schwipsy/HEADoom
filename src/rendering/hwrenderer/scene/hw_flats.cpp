@@ -303,7 +303,7 @@ void HWFlat::DrawFloodPlanes(HWDrawInfo *di, FRenderState &state)
 //
 //
 //==========================================================================
-bool HC_OutdoorSector(const sector_t *sector);
+int HC_ReliefFlags(const sector_t *sector);
 
 void HWFlat::DrawFlat(HWDrawInfo *di, FRenderState &state, bool translucent)
 {
@@ -316,7 +316,7 @@ void HWFlat::DrawFlat(HWDrawInfo *di, FRenderState &state, bool translucent)
 
 	int rel = getExtraLight();
 	const int tmode = state.GetTextureMode();
-	if (HC_OutdoorSector(sector)) state.SetTextureMode(tmode | 0x400000);	// normal-map sun: sky direction (material_normal.fp)
+	if (const int relief = HC_ReliefFlags(sector)) state.SetTextureMode(tmode | relief);	// normal-map sun (material_normal.fp)
 
 	state.SetNormal(plane.plane.Normal().X, plane.plane.Normal().Z, plane.plane.Normal().Y);
 

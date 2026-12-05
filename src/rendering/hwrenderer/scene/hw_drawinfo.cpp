@@ -203,10 +203,11 @@ void HWDrawInfo::StartScene(FRenderViewpoint &parentvp, HWViewpointUniforms *uni
 			extern DVector3 HC_SunDirection(FLevelLocals *, bool);
 			EXTERN_CVAR(Float, hc_normalsun)
 			EXTERN_CVAR(Bool, hc_autolighting)
+			EXTERN_CVAR(Float, hc_autonormal_shadowlift)
 			const auto sun = HC_SunDirection(Level, true);	// map x, y, z -> GL x, z, y
 			VPUniforms.mHCSun = { float(sun.X), float(sun.Z), float(sun.Y), hc_autolighting ? clamp(float(hc_normalsun), 0.f, 2.f) : 0.f };
 			const auto in = HC_SunDirection(Level, false);	// walls and flats outside sky sectors
-			VPUniforms.mHCSunIn = { float(in.X), float(in.Z), float(in.Y), 0.f };
+			VPUniforms.mHCSunIn = { float(in.X), float(in.Z), float(in.Y), clamp(float(hc_autonormal_shadowlift), 0.f, 1.f) };
 		}
 		VPUniforms.mThickFogMultiplier = Level->thickfogmultiplier;
 	}

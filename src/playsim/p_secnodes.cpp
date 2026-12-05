@@ -400,12 +400,13 @@ void AActor::UpdateRenderSectorList()
 		}
 		sector_t *sec = Sector;
 		double lasth = -FLT_MAX;
+		const double top = max(Top(), Z() + hcVisualHeight);	// tall models (trees) reach far above Height
 		ClearRenderSectorList();
 		while (!sec->PortalBlocksMovement(sector_t::ceiling))
 		{
 			double planeh = sec->GetPortalPlaneZ(sector_t::ceiling);
 			if (planeh <= lasth) break;	// broken setup.
-			if (Top() + SPRITE_SPACE < planeh) break;
+			if (top + SPRITE_SPACE < planeh) break;
 			lasth = planeh;
 			DVector2 newpos = Pos().XY() + sec->GetPortalDisplacement(sector_t::ceiling);
 			sec = sec->Level->PointInSector(newpos);

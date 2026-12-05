@@ -175,6 +175,15 @@ static bool GetSpriteReach(AActor *thing, double &reachXY, double &height)
 	return true;
 }
 
+// Remembers how tall a thing is drawn so UpdateRenderSectorList links it above
+// ceiling portals. Only grows; a racy float write from a sprite job is harmless.
+void HW_UpdateVisualHeight(AActor *thing, FSpriteModelFrame *smf)
+{
+	double reachXY, h;
+	if (smf ? GetModelReach(thing, reachXY, h, smf) <= 0 : !GetSpriteReach(thing, reachXY, h)) return;
+	if (h > thing->hcVisualHeight) thing->hcVisualHeight = float(h);
+}
+
 //==========================================================================
 //
 // True if the thing is too far away to be drawn.

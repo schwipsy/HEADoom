@@ -220,12 +220,12 @@ static bool MirrorInRange(const seg_t *seg, const DVector3 &viewpos)
 	return (a + ab * t - p).LengthSquared() <= maxdist * maxdist;
 }
 
-bool HC_OutdoorSector(const sector_t *sector);
+int HC_ReliefFlags(const sector_t *sector);
 
 void HWWall::RenderTexturedWall(HWWallDispatcher*di, FRenderState &state, int rflags)
 {
 	int tmode = state.GetTextureMode();
-	if (HC_OutdoorSector(frontsector)) state.SetTextureMode(tmode | 0x400000);	// normal-map sun: sky direction (material_normal.fp)
+	if (const int relief = HC_ReliefFlags(frontsector)) state.SetTextureMode(tmode | relief);	// normal-map sun (material_normal.fp)
 	int rel = rellight + getExtraLight();
 
 	if (flags & HWWall::HWF_GLOW)

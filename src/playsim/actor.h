@@ -1193,6 +1193,7 @@ public:
 	FAngle			VisibleEndPitch;
 
 	DVector3		OldRenderPos;
+	float			hcVisualHeight = 0;	// drawn height of a tall model or sprite, set by the renderer; links it above ceiling portals
 	DVector3		Vel;
 	DVector2		SpriteOffset;
 	DVector3		WorldOffset;

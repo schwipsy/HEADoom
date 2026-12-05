@@ -405,8 +405,8 @@ public:
 		int f = mTextureModeFlags;
 		if (!mBrightmapEnabled) f &= ~(TEXF_Brightmap | TEXF_Glowmap);
 		if (mTextureClamp) f |= TEXF_ClampY;
-		const int hcOutdoor = mTextureMode & 0x400000;	// HEADoom normal-map sun flag (hw_walls/hw_flats) keeps TM_OPAQUE working
-		return ((mTextureMode & ~0x400000) == TM_NORMAL && tempTM == TM_OPAQUE ? TM_OPAQUE | hcOutdoor : mTextureMode) | f;
+		const int hcOutdoor = mTextureMode & 0xc00000;	// HEADoom normal-map relief flags (hw_walls/hw_flats) keep TM_OPAQUE working
+		return ((mTextureMode & ~0xc00000) == TM_NORMAL && tempTM == TM_OPAQUE ? TM_OPAQUE | hcOutdoor : mTextureMode) | f;
 	}
 
 	void EnableTexture(bool on)

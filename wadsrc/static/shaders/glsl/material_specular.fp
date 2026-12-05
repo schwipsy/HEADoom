@@ -54,10 +54,9 @@ vec3 ProcessMaterialLight(Material material, vec3 color)
 
 	vec3 normal = material.Normal;
 
-	// HEADoom: the shadow sun lights the normal map's relief on top of the sector light (only where it differs from the surface).
-	// HEADoom: surface relief from the shadow light: sky direction in outdoor sectors (0x400000), indoor direction elsewhere.
-	// Only the difference from the flat surface counts, kept gentle so soft generated normals do not smear.
-	if (uHCSun.w > 0.0 && dot(vWorldNormal.xyz, vWorldNormal.xyz) > 0.5)
+	// HEADoom: surface relief from the shadow light: sky direction in outdoor sectors (0x400000), none under a map-colored
+	// ceiling (0x800000), indoor direction elsewhere. Only the difference from the flat surface counts.
+	if (uHCSun.w > 0.0 && (uTextureMode & 0x800000) == 0 && dot(vWorldNormal.xyz, vWorldNormal.xyz) > 0.5)
 	{
 		vec3 sunDir = (uTextureMode & 0x400000) != 0 ? uHCSun.xyz : uHCSunIn.xyz;
 		color *= clamp(1.0 + uHCSun.w * (dot(normal, sunDir) - dot(normalize(vWorldNormal.xyz), sunDir)), 0.8, 1.25);

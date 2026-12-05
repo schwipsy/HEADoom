@@ -120,6 +120,7 @@ static struct
 
 // Once per frame (HWDrawInfo::RenderBSP), not per shadow; render threads only read HC_ShCfg.
 bool HW_ModelShadowTooLarge(AActor *thing, FSpriteModelFrame *frame);
+void HW_UpdateVisualHeight(AActor *thing, FSpriteModelFrame *smf);
 double HW_LodDistance(AActor *thing);	// hw_bsp.cpp
 EXTERN_CVAR(Int, splitscreen_players)
 static uint32_t hc_shframe;	// HC_ShadowClip cache age; set before render threads start
@@ -1869,6 +1870,7 @@ void HWSprite::Process(HWDrawInfo *di, AActor* thing, sector_t * sector, area_t 
 
 	modelframe = isPicnumOverride ? nullptr : FindModelFrame(thing, spritenum, thing->frame, !!(thing->flags & MF_DROPPED));
 	modelframeflags = modelframe ? modelframe->getFlags(thing->modelData) : 0;
+	if (!isSpriteShadow && !thing->Sector->PortalBlocksMovement(sector_t::ceiling)) HW_UpdateVisualHeight(thing, modelframe);
 
 	// Too close to the camera. This doesn't look good if it is a sprite.
 	if (fabs(thingpos.X - vp.Pos.X) < 2 && fabs(thingpos.Y - vp.Pos.Y) < 2

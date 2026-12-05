@@ -138,7 +138,7 @@ bool FGLRenderState::ApplyShader()
 
 	int tm = GetTextureModeAndFlags(mTempTM);
 	flavour.textureMode = tm & 0xffff;
-	flavour.texFlags = tm >> 16; //Move flags to start of word
+	flavour.texFlags = (tm & ~0xc00000) >> 16; //Move flags to start of word (HEADoom relief flags: no GLES shader reads them)
 
 	if (mTextureClamp && flavour.textureMode == TM_NORMAL) flavour.textureMode = TM_CLAMPY; // fixme. Clamp can now be combined with all modes.
 

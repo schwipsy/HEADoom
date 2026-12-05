@@ -215,7 +215,8 @@ struct FPresetSetting
 
 static const FPresetSetting PresetSettings[] =
 {
-	{ "hc_autonormal",       { "0", "1", "1", "1", "1" }, "0" },
+	{ "hc_autonormal",       { "0", "0", "1", "1", "1" }, "0" },
+	{ "hc_autolighting",     { "0", "1", "1", "1", "1" }, "0" },
 	{ "hc_texscale",         { "100", "100", "100", "100", "100" }, "50" },
 	{ "hc_texscale_actors",  { "100", "100", "100", "100", "100" }, "50" },
 	{ "hc_texscale_weapons", { "100", "100", "100", "100", "100" }, "50" },
